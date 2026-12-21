@@ -1,0 +1,3 @@
+[submodule "rterm"]
+	path = rterm
+	url = https://github.com/luc444s/rterm.git
