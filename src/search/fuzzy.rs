@@ -288,6 +288,7 @@ impl FuzzyMatcher {
                 }
             }
         }
+        out.clear();
         false
     }
 }
@@ -471,5 +472,179 @@ mod tests {
         matcher.set_query("");
         assert!(matcher.query_eq(""));
         assert!(!matcher.query_eq("x"));
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            if n == 0 {
+                0
+            } else {
+                (self.next() as usize) % n
+            }
+        }
+
+        fn pick<T: Copy>(&mut self, items: &[T]) -> T {
+            items[self.below(items.len())]
+        }
+    }
+
+    /// Independent reference: case-insensitive subsequence check.
+    fn reference_subsequence(query: &str, candidate: &str) -> bool {
+        let mut wanted = query.chars();
+        let Some(mut next) = wanted.next() else {
+            return true;
+        };
+        for ch in candidate.chars() {
+            if next.to_lowercase().eq(ch.to_lowercase()) {
+                match wanted.next() {
+                    Some(following) => next = following,
+                    None => return true,
+                }
+            }
+        }
+        false
+    }
+
+    fn assert_match_indices(
+        matcher: &mut FuzzyMatcher,
+        query: &str,
+        candidate: &str,
+        matched: bool,
+    ) {
+        let mut indices = Vec::new();
+        assert_eq!(matcher.match_indices(candidate, &mut indices), matched);
+        if !matched {
+            assert!(indices.is_empty());
+            return;
+        }
+        let query_chars: Vec<char> = query.chars().collect();
+        let candidate_chars: Vec<char> = candidate.chars().collect();
+        assert_eq!(indices.len(), query_chars.len());
+        for window in indices.windows(2) {
+            assert!(
+                window[0] < window[1],
+                "indices must be ascending: {indices:?}"
+            );
+        }
+        for (q, &position) in query_chars.iter().zip(&indices) {
+            let c = candidate_chars[position];
+            assert!(
+                q.to_lowercase().eq(c.to_lowercase()),
+                "query {query:?} char {q:?} != candidate {candidate:?} char {c:?} at {position}"
+            );
+        }
+    }
+
+    #[test]
+    fn randomized_ascii_fast_path_matches_general_and_reference() {
+        let mut rng = Rng(0x1234_5678_9ABC_DEF0);
+        let alphabet = b"abABcC01 -_./";
+        let mut reused = FuzzyMatcher::new();
+        for case in 0..2_000 {
+            let query: String = (0..rng.below(12))
+                .map(|_| rng.pick(alphabet) as char)
+                .collect();
+            let candidate: String = (0..rng.below(48))
+                .map(|_| rng.pick(alphabet) as char)
+                .collect();
+
+            let mut fast = FuzzyMatcher::new();
+            fast.set_query(&query);
+            let mut general = FuzzyMatcher::new();
+            general.set_query(&query);
+
+            let fast_score = fast.score_ascii(candidate.as_bytes());
+            let general_score = general.score_general(&candidate);
+            let expected_score = if query.is_empty() {
+                Some(0)
+            } else {
+                assert_eq!(
+                    fast_score, general_score,
+                    "case {case}: query {query:?}, candidate {candidate:?}"
+                );
+                general_score
+            };
+            assert_eq!(
+                fast_score.is_some(),
+                reference_subsequence(&query, &candidate),
+                "case {case}: query {query:?}, candidate {candidate:?}"
+            );
+
+            reused.set_query(&query);
+            let first = reused.score(&candidate);
+            let second = reused.score(&candidate);
+            assert_eq!(first, expected_score, "case {case}: reused matcher");
+            assert_eq!(second, expected_score, "case {case}: stale state leaked");
+            assert_match_indices(&mut reused, &query, &candidate, first.is_some());
+        }
+    }
+
+    #[test]
+    fn randomized_long_ascii_queries_use_general_path_safely() {
+        let mut rng = Rng(0x0FED_CBA9_8765_4321);
+        let alphabet = b"abcdABCD0123 -_";
+        let mut matcher = FuzzyMatcher::new();
+        for case in 0..400 {
+            let query: String = (0..60 + rng.below(30))
+                .map(|_| rng.pick(alphabet) as char)
+                .collect();
+            let candidate: String = (0..rng.below(120))
+                .map(|_| rng.pick(alphabet) as char)
+                .collect();
+            matcher.set_query(&query);
+            let score = matcher.score(&candidate);
+            assert_eq!(
+                score.is_some(),
+                reference_subsequence(&query, &candidate),
+                "case {case}: query {query:?}, candidate {candidate:?}"
+            );
+            assert_eq!(score, matcher.score(&candidate));
+            assert_match_indices(&mut matcher, &query, &candidate, score.is_some());
+            assert!(matcher.query_len() == query.chars().count());
+            assert!(matcher.query_eq(&query));
+        }
+    }
+
+    #[test]
+    fn randomized_unicode_scores_and_highlights_agree() {
+        let mut rng = Rng(0xDEAD_BEEF_CAFE_BABE);
+        let alphabet = [
+            'a', 'A', 'b', 'B', 'c', 'C', 'ñ', 'Ñ', 'é', 'É', '中', '文', '😀', '-', ' ', '_', '/',
+            '1', '9', 'ß', 'ẞ', 'İ', 'ı',
+        ];
+        let mut reused = FuzzyMatcher::new();
+        for case in 0..1_500 {
+            let query: String = (0..rng.below(8)).map(|_| rng.pick(&alphabet)).collect();
+            let candidate: String = (0..rng.below(22)).map(|_| rng.pick(&alphabet)).collect();
+            let expected = reference_subsequence(&query, &candidate);
+
+            let mut fresh = FuzzyMatcher::new();
+            fresh.set_query(&query);
+            let fresh_score = fresh.score(&candidate);
+            reused.set_query(&query);
+            let first = reused.score(&candidate);
+            let second = reused.score(&candidate);
+            assert_eq!(
+                fresh_score, first,
+                "case {case}: query {query:?}, candidate {candidate:?}"
+            );
+            assert_eq!(first, second, "case {case}: repeated score changed");
+            assert_eq!(
+                first.is_some(),
+                expected,
+                "case {case}: query {query:?}, candidate {candidate:?}"
+            );
+            assert_match_indices(&mut reused, &query, &candidate, first.is_some());
+        }
     }
 }

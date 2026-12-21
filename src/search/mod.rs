@@ -128,4 +128,73 @@ mod tests {
         engine.search(&items, |m, item| m.score(item));
         assert_eq!(engine.ranked.capacity(), capacity);
     }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            if n == 0 {
+                0
+            } else {
+                (self.next() as usize) % n
+            }
+        }
+
+        fn pick<T: Copy>(&mut self, items: &[T]) -> T {
+            items[self.below(items.len())]
+        }
+    }
+
+    #[test]
+    fn randomized_search_matches_reference_ranking() {
+        let mut rng = Rng(0xA5A5_5A5A_1234_9876);
+        let alphabet = ['a', 'b', 'C', 'd', '-', 'ñ', 'é'];
+        let items: Vec<String> = (0..160)
+            .map(|_| (0..rng.below(10)).map(|_| rng.pick(&alphabet)).collect())
+            .collect();
+
+        let mut engine = SearchEngine::new();
+        for case in 0..250 {
+            let query: String = (0..rng.below(5)).map(|_| rng.pick(&alphabet)).collect();
+            engine.set_query(&query);
+            let ranked = engine
+                .search(&items, |matcher, item| matcher.score(item))
+                .to_vec();
+
+            let mut reference_matcher = FuzzyMatcher::new();
+            reference_matcher.set_query(&query);
+            let mut expected: Vec<Ranked> = items
+                .iter()
+                .enumerate()
+                .filter_map(|(index, item)| {
+                    reference_matcher
+                        .score(item)
+                        .map(|score| Ranked { index, score })
+                })
+                .collect();
+            expected
+                .sort_unstable_by(|a, b| b.score.cmp(&a.score).then_with(|| a.index.cmp(&b.index)));
+
+            assert_eq!(ranked, expected, "case {case}: query {query:?}");
+            for pair in ranked.windows(2) {
+                assert!(
+                    pair[0].score > pair[1].score
+                        || (pair[0].score == pair[1].score && pair[0].index < pair[1].index),
+                    "case {case}: unstable order {pair:?}"
+                );
+            }
+            let repeated = engine
+                .search(&items, |matcher, item| matcher.score(item))
+                .to_vec();
+            assert_eq!(repeated, ranked, "case {case}: repeated search changed");
+        }
+    }
 }

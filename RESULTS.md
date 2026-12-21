@@ -23,14 +23,18 @@ aparezca aquí.
 | --- | --- |
 | `cargo fmt --check` | Correcto |
 | `cargo clippy --all-targets -- -D warnings` | Correcto |
-| `cargo test` (workspace) | **165 tests superados, 0 fallidos** (123 Roxi + 42 rterm) |
+| `cargo test` (workspace) | **169 tests superados, 0 fallidos** (127 Roxi + 42 rterm) |
 | `cargo build --release` | Correcto |
 | `cargo bench --bench fuzzy` | Correcto |
 | `python3 benchmarks/measure.py` | Correcto |
 
 Desglose de `cargo test`:
 
-- 95 tests unitarios de librería (`src/`).
+- 99 tests unitarios de librería (`src/`), incluidos 4 tests aleatorizados
+  deterministas de búsqueda: ruta ASCII rápida vs general, consistencia con
+  una referencia de subsecuencia, queries ASCII largas, Unicode/case-folding,
+  índices de resaltado, orden estable de `SearchEngine` y reutilización sin
+  estado obsoleto.
 - 12 tests de integración de la TUI real en PTY para `dmenu` (`tests/dmenu.rs`).
 - 3 tests de integración para `run` (`tests/run.rs`).
 - 3 tests de integración para `drun` (`tests/drun.rs`).

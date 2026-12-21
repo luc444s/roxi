@@ -548,8 +548,8 @@ python3 benchmarks/compare.py
 ```
 
 Real results from this machine (Debian 13 `aarch64`, Rust 1.100.1) are in
-[`RESULTS.md`](RESULTS.md). Current workspace summary: **165 tests passing**
-(123 `roxi` + 42 `rterm`); cross-compiled `roxi` passes its full 123-test suite
+[`RESULTS.md`](RESULTS.md). Current workspace summary: **169 tests passing**
+(127 `roxi` + 42 `rterm`); cross-compiled `roxi` passes its full 123-test suite
 on `x86_64` and `i686` under QEMU user-mode. `roxi` release binary 508,712
 bytes (496.8 KiB), `rterm` 893,680 bytes; `roxi` RSS 1.92 MiB with 10,000
 entries; `rterm` + `roxi` desktop host 5.96 MiB RSS / 3.23 MiB PSS / 1.785 MiB
