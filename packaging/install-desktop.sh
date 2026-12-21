@@ -189,3 +189,22 @@ PYFORGE
 else
     echo "Roxi installed ($BACKEND). Run packaging/install-desktop.sh inside a GNOME session to bind Super+D."
 fi
+
+# ---- i3 configuration ------------------------------------------------------
+I3_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/i3/config"
+if [ -f "$I3_CONFIG" ]; then
+    if grep -qE '^[[:space:]]*bindsym[[:space:]]+Mod4\+d[[:space:]].*rterm.*roxi' "$I3_CONFIG"; then
+        echo "i3 shortcut already configured (Super+D)."
+    elif grep -qE '^[[:space:]]*bindsym[[:space:]]+Mod4\+d[[:space:]]' "$I3_CONFIG"; then
+        echo "i3 already binds Mod4+d to another command; leaving it unchanged." >&2
+    else
+        {
+            printf '\n# Roxi launcher (rterm) — Super+D\n'
+            printf 'bindsym Mod4+d exec --no-startup-id %s\n' "$LAUNCH"
+        } >> "$I3_CONFIG"
+        echo "i3 binding added: Super+D opens Roxi."
+    fi
+    if command -v i3-msg >/dev/null 2>&1; then
+        i3-msg reload >/dev/null 2>&1 || true
+    fi
+fi
