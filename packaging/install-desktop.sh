@@ -16,7 +16,7 @@ if [ ! -f "$ROOT/Cargo.toml" ]; then
     }
     tmp_root=$(mktemp -d)
     echo "Cloning https://github.com/luc444s/roxi.git ..."
-    if ! git clone --depth 1 https://github.com/luc444s/roxi.git "$tmp_root/roxi" >/dev/null 2>&1; then
+    if ! git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/luc444s/roxi.git "$tmp_root/roxi" >/dev/null 2>&1; then
         echo "rterm installer: git clone failed" >&2
         rm -rf "$tmp_root"
         exit 1

@@ -181,7 +181,7 @@ Clone, build, uninstall previous desktop artifacts and install the complete
 launcher in a single command:
 
 ```sh
-git clone --depth 1 https://github.com/luc444s/roxi.git /tmp/roxi && /tmp/roxi/packaging/install-desktop.sh
+git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/luc444s/roxi.git /tmp/roxi && /tmp/roxi/packaging/install-desktop.sh
 ```
 
 Or pipe the installer directly from the repository (it clones the repo into a
