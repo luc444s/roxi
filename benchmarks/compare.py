@@ -14,10 +14,14 @@ The script benchmarks the line-selector mode shared by all three tools:
 
 It reports binary size, CLI process startup (spawn to exit), time to first
 frame/window for 10,000 input lines, resident memory (RSS/PSS), thread count
-and idle CPU over a one-second window. Tools that are not installed are
-reported as skipped. ``dmenu`` and ``rofi`` require an X11 ``DISPLAY``.
+and idle CPU over a one-second window. Roxi's first frame is checked to show
+all 10,000 results. A second section compares desktop launchers
+(``rterm -e roxi -show drun``, ``dmenu_path | dmenu`` and ``rofi -show drun``).
+Tools that are not installed are reported as skipped. ``dmenu`` and ``rofi``
+require an X11 ``DISPLAY``.
 
-Override binary locations with ``ROXI_BIN``, ``DMENU_BIN`` and ``ROFI_BIN``.
+Override binary locations with ``ROXI_BIN``, ``RTERM_BIN``, ``DMENU_BIN`` and
+``ROFI_BIN``.
 """
 
 from __future__ import annotations
@@ -74,7 +78,7 @@ def read_proc(pid: int) -> dict[str, int]:
                     match = re.search(r"(\d+)", value)
                     if match:
                         info[key] = int(match.group(1))
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
         return info
     try:
         with open(f"/proc/{pid}/smaps_rollup", "r", encoding="utf-8") as handle:
@@ -82,16 +86,52 @@ def read_proc(pid: int) -> dict[str, int]:
                 if line.startswith("Pss:"):
                     info["Pss"] = int(line.split()[1])
                     break
-    except (FileNotFoundError, PermissionError):
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
         pass
     return info
+
+
+def process_tree(root: int) -> set[int]:
+    descendants = {root}
+    for _ in range(5):
+        added = False
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            pid = int(entry)
+            if pid in descendants:
+                continue
+            try:
+                with open(f"/proc/{pid}/stat", "r", encoding="utf-8") as handle:
+                    rest = handle.read().rsplit(")", 1)[1].split()
+                if int(rest[1]) in descendants:
+                    descendants.add(pid)
+                    added = True
+            except (FileNotFoundError, ProcessLookupError, IndexError, ValueError):
+                continue
+        if not added:
+            break
+    return descendants
+
+
+def read_tree(root: int) -> dict[str, int]:
+    totals: dict[str, int] = {}
+    for pid in process_tree(root):
+        info = read_proc(pid)
+        for key, value in info.items():
+            totals[key] = totals.get(key, 0) + value
+    return totals
+
+
+def read_cpu_tick_tree(root: int) -> int:
+    return sum(read_cpu_ticks(pid) for pid in process_tree(root))
 
 
 def read_cpu_ticks(pid: int) -> int:
     try:
         with open(f"/proc/{pid}/stat", "r", encoding="utf-8") as handle:
             data = handle.read()
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
         return 0
     rest = data.rsplit(")", 1)[1].split()
     return int(rest[11]) + int(rest[12])
@@ -102,6 +142,15 @@ def idle_cpu_percent(pid: int, seconds: float = 1.0) -> float | None:
     time.sleep(seconds)
     after = read_cpu_ticks(pid)
     if not os.path.exists(f"/proc/{pid}"):
+        return None
+    return ((after - before) / CLK_TCK) / seconds * 100.0
+
+
+def idle_cpu_tree_percent(root: int, seconds: float = 1.0) -> float | None:
+    before = read_cpu_tick_tree(root)
+    time.sleep(seconds)
+    after = read_cpu_tick_tree(root)
+    if not os.path.exists(f"/proc/{root}"):
         return None
     return ((after - before) / CLK_TCK) / seconds * 100.0
 
@@ -185,6 +234,8 @@ def tui_run(binary: str, input_file: Path, idle_seconds: float = 0.0) -> dict[st
             os.waitpid(pid, 0)
         os.close(master)
 
+    plain = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", output.decode("utf-8", "replace"))
+    count_match = re.search(r"(\d+)\s+results?", plain)
     return {
         "first_ms": first_frame_ms,
         "rss_kb": proc.get("VmRSS"),
@@ -192,6 +243,7 @@ def tui_run(binary: str, input_file: Path, idle_seconds: float = 0.0) -> dict[st
         "pss_kb": proc.get("Pss"),
         "threads": proc.get("Threads"),
         "idle_cpu": cpu,
+        "result_count": int(count_match.group(1)) if count_match else None,
     }
 
 
@@ -207,43 +259,64 @@ def x11_window_present(marker: str, env: dict[str, str]) -> bool:
         )
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return False
-    return marker.lower() in result.stdout.lower()
+    return re.search(marker, result.stdout, re.IGNORECASE) is not None
 
 
-def x11_run(binary: str, args: list[str], marker: str, input_file: Path, idle_seconds: float = 0.0) -> dict[str, float | int | None]:
-    """Start an X11 menu with stdin attached to a file; detect its window."""
+def x11_run(
+    binary: str,
+    args: list[str],
+    marker: str,
+    input_file: Path | None,
+    idle_seconds: float = 0.0,
+    tree: bool = False,
+) -> dict[str, float | int | None]:
+    """Start an X11 menu/launcher and detect its mapped window."""
     env = dict(os.environ)
     env.setdefault("DISPLAY", ":0")
-    with open(input_file, "rb") as stdin:
-        start = time.perf_counter_ns()
-        proc = subprocess.Popen(
-            [binary, *args],
-            stdin=stdin,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=env,
-        )
-        first_ms: float | None = None
-        deadline = time.monotonic() + 5.0
-        try:
-            while time.monotonic() < deadline:
-                if proc.poll() is not None:
-                    break
-                if x11_window_present(marker, env):
-                    first_ms = (time.perf_counter_ns() - start) / 1_000_000.0
-                    break
-                time.sleep(0.002)
-            time.sleep(0.25)
+    stdin_handle = open(input_file, "rb") if input_file else None
+    stdin = stdin_handle if stdin_handle else subprocess.DEVNULL
+    start = time.perf_counter_ns()
+    proc = subprocess.Popen(
+        [binary, *args],
+        stdin=stdin,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env=env,
+        start_new_session=True,
+    )
+    first_ms: float | None = None
+    deadline = time.monotonic() + 5.0
+    try:
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                break
+            if x11_window_present(marker, env):
+                first_ms = (time.perf_counter_ns() - start) / 1_000_000.0
+                break
+            time.sleep(0.002)
+        time.sleep(0.25)
+        if tree:
+            proc_info = read_tree(proc.pid)
+            cpu = idle_cpu_tree_percent(proc.pid, idle_seconds) if idle_seconds > 0 else None
+        else:
             proc_info = read_proc(proc.pid)
             cpu = idle_cpu_percent(proc.pid, idle_seconds) if idle_seconds > 0 else None
-        finally:
-            if proc.poll() is None:
-                proc.send_signal(signal.SIGTERM)
+    finally:
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
                 try:
-                    proc.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                proc.wait()
+        if stdin_handle:
+            stdin_handle.close()
 
     return {
         "first_ms": first_ms,
@@ -284,6 +357,42 @@ def fmt_mib(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.2f} MiB"
 
 
+def print_interactive_tables(rows: list[dict[str, object]], latency_note: str) -> None:
+    # Rows whose label ends with "(RSS/CPU)" carry the long idle samples; the
+    # others carry the interactive startup samples.
+    startup_rows = [r for r in rows if not str(r["label"]).endswith("(RSS/CPU)")]
+    memory_rows = [r for r in rows if str(r["label"]).endswith("(RSS/CPU)")]
+
+    print("### Time to first frame / window")
+    print()
+    print("| Tool | Runs | Median | p95 |")
+    print("| --- | ---: | ---: | ---: |")
+    for row in startup_rows:
+        print(f"| {row['label']} | {row['samples']} | **{fmt_ms(row['first_median'])}** | {fmt_ms(row['first_p95'])} |")
+    print()
+    print(latency_note)
+    print()
+
+    print("### Memory, threads and idle CPU")
+    print()
+    print("| Tool | RSS | PSS | Peak RSS | Threads | Idle CPU | Runs |")
+    print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
+    for row in memory_rows:
+        display = str(row["label"]).replace(" (RSS/CPU)", "")
+        cpu = row["idle_cpu"]
+        cpu_text = "n/a" if cpu is None else f"**{cpu:.2f} %**"
+        print(
+            f"| {display} | **{fmt_mib(row['rss_mib'])}** | {fmt_mib(row['pss_mib'])} | "
+            f"{fmt_mib(row['hwm_mib'])} | {row['threads']} | {cpu_text} | {row['samples']} |"
+        )
+    print()
+    print("RSS/PSS/peak RSS/threads are read from `/proc/<pid>` after the window")
+    print("or TUI is ready; idle CPU is the delta of `/proc/<pid>/stat` ticks over")
+    print("a 1-second window with the menu open and waiting for input. For")
+    print("multi-process launchers the figures sum the whole process tree.")
+    print()
+
+
 def main() -> int:
     roxi = find_binary(
         "ROXI_BIN",
@@ -295,7 +404,13 @@ def main() -> int:
         if cmd.returncode != 0:
             return cmd.returncode
         roxi = str(ROOT / "target" / "release" / "roxi")
+    rterm = find_binary(
+        "RTERM_BIN",
+        ["rterm"],
+        fallback=str(ROOT / "target" / "release" / "rterm"),
+    )
     dmenu = find_binary("DMENU_BIN", ["dmenu"])
+    dmenu_path = shutil.which("dmenu_path")
     rofi = find_binary("ROFI_BIN", ["rofi"])
     have_x11 = bool(os.environ.get("DISPLAY")) and bool(shutil.which("xwininfo"))
 
@@ -332,6 +447,9 @@ def main() -> int:
     for name, path, _ in tools:
         size = os.path.getsize(path)
         print(f"| {name} | `{path}` | **{size / 1024:.1f} KiB** ({size:,} bytes) |")
+    if rterm:
+        size = os.path.getsize(rterm)
+        print(f"| Roxi desktop host (`rterm`) | `{rterm}` | **{size / 1024:.1f} KiB** ({size:,} bytes) |")
     print()
 
     print("## CLI startup (spawn to exit, warm)")
@@ -354,78 +472,116 @@ def main() -> int:
 
     print(f"## Interactive `-dmenu` with {ITEMS:,} lines")
     print()
+    startup_runs = 15
+    memory_runs = 3
     with tempfile.TemporaryDirectory() as tmp:
         input_file = Path(tmp) / "items.txt"
         make_input(input_file, ITEMS)
 
         x11_ready = have_x11 and bool(shutil.which("xwininfo"))
-        startup_runs = 15
-        memory_runs = 3
         rows: list[dict[str, object]] = []
 
         # Roxi runs inside a PTY.
         roxi_runs = [tui_run(roxi, input_file) for _ in range(startup_runs)]
+        counts = [r.get("result_count") for r in roxi_runs]
+        print(f"- Roxi reports {ITEMS:,} results in first frame: "
+              f"{sum(1 for c in counts if c == ITEMS)}/{startup_runs}")
+        if any(c != ITEMS for c in counts):
+            print(f"[warn] Roxi first-frame result count differed from {ITEMS}: {sorted(set(counts))}")
+        print()
         rows.append(summarize_runs("Roxi (`roxi -dmenu`, PTY)", roxi_runs, startup_runs))
         roxi_mem = [tui_run(roxi, input_file, idle_seconds=1.0) for _ in range(memory_runs)]
         rows.append(summarize_runs("Roxi (RSS/CPU)", roxi_mem, memory_runs))
 
         if dmenu and x11_ready:
-            dmenu_runs = [x11_run(dmenu, [], "dmenu", input_file) for _ in range(startup_runs)]
+            dmenu_marker = r'\("dmenu"\s+"dmenu"\)'
+            dmenu_runs = [x11_run(dmenu, [], dmenu_marker, input_file) for _ in range(startup_runs)]
             rows.append(summarize_runs("dmenu (X11)", dmenu_runs, startup_runs))
-            dmenu_mem = [x11_run(dmenu, [], "dmenu", input_file, idle_seconds=1.0) for _ in range(memory_runs)]
+            dmenu_mem = [x11_run(dmenu, [], dmenu_marker, input_file, idle_seconds=1.0) for _ in range(memory_runs)]
             rows.append(summarize_runs("dmenu (RSS/CPU)", dmenu_mem, memory_runs))
         elif dmenu:
             print("[skip] dmenu: needs X11 DISPLAY and xwininfo.")
             print()
 
         if rofi and x11_ready:
-            rofi_runs = [x11_run(rofi, ["-dmenu"], "rofi", input_file) for _ in range(startup_runs)]
+            rofi_marker = r'\("rofi"\s+"rofi"\)'
+            rofi_runs = [x11_run(rofi, ["-dmenu"], rofi_marker, input_file) for _ in range(startup_runs)]
             rows.append(summarize_runs("Rofi (`rofi -dmenu`, X11)", rofi_runs, startup_runs))
-            rofi_mem = [x11_run(rofi, ["-dmenu"], "rofi", input_file, idle_seconds=1.0) for _ in range(memory_runs)]
+            rofi_mem = [x11_run(rofi, ["-dmenu"], rofi_marker, input_file, idle_seconds=1.0) for _ in range(memory_runs)]
             rows.append(summarize_runs("Rofi (RSS/CPU)", rofi_mem, memory_runs))
         elif rofi:
             print("[skip] Rofi: needs X11 DISPLAY and xwininfo.")
             print()
 
-    # Print startup table from the non-memory rows and resource table from the
-    # memory rows. Rows whose label ends with "(RSS/CPU)" carry the long idle
-    # samples; the others carry the 15 interactive startup samples.
-    startup_rows = [r for r in rows if not str(r["label"]).endswith("(RSS/CPU)")]
-    memory_rows = [r for r in rows if str(r["label"]).endswith("(RSS/CPU)")]
-    base_by_name: dict[str, dict[str, object]] = {}
-    for row in startup_rows:
-        base_by_name[str(row["label"]).split(" (", 1)[0]] = row
+    print_interactive_tables(
+        rows,
+        "Roxi is measured on an 80x24 PTY until the full first frame is written\n"
+        "(footer token `Esc`); dmenu and Rofi are measured until `xwininfo` sees\n"
+        "their mapped X11 window. They use different display servers, so treat\n"
+        "the latency as an order-of-magnitude comparison.",
+    )
 
-    print("### Time to first frame / window")
+    print("## Desktop launcher mode")
     print()
-    print("| Tool | Runs | Median | p95 |")
-    print("| --- | ---: | ---: | ---: |")
-    for row in startup_rows:
-        print(f"| {row['label']} | {row['samples']} | **{fmt_ms(row['first_median'])}** | {fmt_ms(row['first_p95'])} |")
-    print()
-    print("Roxi is measured on an 80x24 PTY until the full first frame is written")
-    print("(footer token `Esc`); dmenu and Rofi are measured until `xwininfo` sees")
-    print("their mapped X11 window. They use different display servers, so treat")
-    print("the latency as an order-of-magnitude comparison.")
-    print()
-
-    print("### Memory, threads and idle CPU")
-    print()
-    print("| Tool | RSS | PSS | Peak RSS | Threads | Idle CPU | Runs |")
-    print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
-    for row in memory_rows:
-        display = str(row["label"]).replace(" (RSS/CPU)", "")
-        cpu = row["idle_cpu"]
-        cpu_text = "n/a" if cpu is None else f"**{cpu:.2f} %**"
-        print(
-            f"| {display} | **{fmt_mib(row['rss_mib'])}** | {fmt_mib(row['pss_mib'])} | "
-            f"{fmt_mib(row['hwm_mib'])} | {row['threads']} | {cpu_text} | {row['samples']} |"
+    desktop_rows: list[dict[str, object]] = []
+    x11_ready = have_x11 and bool(shutil.which("xwininfo"))
+    if rterm and x11_ready:
+        roxi_marker = r'\("roxi"\s+"roxi"\)'
+        roxi_args = ["--backend=x11", "--single-instance", "-e", roxi, "-show", "drun"]
+        roxi_desktop_runs = [
+            x11_run(rterm, roxi_args, roxi_marker, None, tree=True)
+            for _ in range(startup_runs)
+        ]
+        desktop_rows.append(
+            summarize_runs("Roxi (`rterm -e roxi -show drun`, X11)", roxi_desktop_runs, startup_runs)
         )
-    print()
-    print("RSS/PSS/peak RSS/threads are read from `/proc/<pid>` after the window")
-    print("or TUI is ready; idle CPU is the delta of `/proc/<pid>/stat` ticks over")
-    print("a 1-second window with the list open and waiting for input.")
-    print()
+        roxi_desktop_mem = [
+            x11_run(rterm, roxi_args, roxi_marker, None, idle_seconds=1.0, tree=True)
+            for _ in range(memory_runs)
+        ]
+        desktop_rows.append(summarize_runs("Roxi desktop (RSS/CPU)", roxi_desktop_mem, memory_runs))
+    elif rterm:
+        print("[skip] Roxi desktop: needs X11 DISPLAY and xwininfo.")
+        print()
+
+    if dmenu and dmenu_path and x11_ready:
+        dmenu_run_marker = r'\("dmenu"\s+"dmenu"\)'
+        # Same list source as dmenu_run, but kept in the foreground so the
+        # shell and dmenu remain in one measurable process tree.
+        dmenu_run_args = ["-c", "dmenu_path | dmenu"]
+        dmenu_run_runs = [
+            x11_run("/bin/sh", dmenu_run_args, dmenu_run_marker, None, tree=True)
+            for _ in range(startup_runs)
+        ]
+        desktop_rows.append(summarize_runs("dmenu (`dmenu_path | dmenu`, X11)", dmenu_run_runs, startup_runs))
+        dmenu_run_mem = [
+            x11_run("/bin/sh", dmenu_run_args, dmenu_run_marker, None, idle_seconds=1.0, tree=True)
+            for _ in range(memory_runs)
+        ]
+        desktop_rows.append(summarize_runs("dmenu_run (RSS/CPU)", dmenu_run_mem, memory_runs))
+
+    if rofi and x11_ready:
+        rofi_marker = r'\("rofi"\s+"rofi"\)'
+        rofi_drun_runs = [
+            x11_run(rofi, ["-show", "drun"], rofi_marker, None, tree=True)
+            for _ in range(startup_runs)
+        ]
+        desktop_rows.append(summarize_runs("Rofi (`rofi -show drun`, X11)", rofi_drun_runs, startup_runs))
+        rofi_drun_mem = [
+            x11_run(rofi, ["-show", "drun"], rofi_marker, None, idle_seconds=1.0, tree=True)
+            for _ in range(memory_runs)
+        ]
+        desktop_rows.append(summarize_runs("Rofi drun (RSS/CPU)", rofi_drun_mem, memory_runs))
+    if desktop_rows:
+        print_interactive_tables(
+            desktop_rows,
+            "All desktop measurements use X11 and stop the clock when `xwininfo`\n"
+            "sees the mapped window. `dmenu_run` reads `$PATH`; Rofi and Roxi read\n"
+            "installed `.desktop` applications (machine-dependent list size).",
+        )
+    else:
+        print("[skip] no desktop launchers available to benchmark.")
+        print()
     return 0
 
 

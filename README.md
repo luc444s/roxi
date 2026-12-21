@@ -94,13 +94,24 @@ against installed `dmenu` and `rofi` binaries. Results on Linux Mint 22.3
 
 | Tool | Binary | First frame / window | RSS | PSS | Threads | Idle CPU |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Roxi (`roxi -dmenu`, PTY) | **553.2 KiB** | **5.85 ms** | **3.15 MiB** | **1.66 MiB** | 1 | **0.00 %** |
-| dmenu (X11) | 34.4 KiB | 51.14 ms | 9.61 MiB | 5.29 MiB | 1 | 0.00 % |
-| Rofi (`rofi -dmenu`, X11) | 507.6 KiB | 75.57 ms | 17.95 MiB | 9.66 MiB | 4 | 0.00 % |
+| Roxi (`roxi -dmenu`, PTY) | **553.2 KiB** | **5.68 ms** | **3.15 MiB** | **1.66 MiB** | 1 | **0.00 %** |
+| dmenu (X11) | 34.4 KiB | 49.83 ms | 9.61 MiB | 5.28 MiB | 1 | 0.00 % |
+| Rofi (`rofi -dmenu`, X11) | 507.6 KiB | 73.15 ms | 17.80 MiB | 9.66 MiB | 4 | 0.00 % |
 
-Roxi renders in a terminal PTY while dmenu/Rofi map an X11 window, so latency
-is an order-of-magnitude comparison across display servers. Memory and idle
-CPU are read from `/proc/<pid>` after the UI is ready, medians of 3 runs.
+The harness verifies that Roxi's first frame reports all **10,000** results
+(passed 15/15 runs). Desktop launcher mode (`rterm -e roxi -show drun`,
+`dmenu_path | dmenu`, `rofi -show drun`, all on X11):
+
+| Tool | First window | RSS | PSS | Threads | Idle CPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Roxi (`rterm` 972.7 KiB + `roxi`) | **8.29 ms** | **7.00 MiB** | **2.90 MiB** | 2 | **0.00 %** |
+| dmenu (`dmenu_path \| dmenu`) | 56.20 ms | 10.50 MiB | 4.42 MiB | 2 | 0.00 % |
+| Rofi (`rofi -show drun`) | 74.94 ms | 18.32 MiB | 9.68 MiB | 4 | 0.00 % |
+
+Roxi `-dmenu` renders in a terminal PTY while dmenu/Rofi map an X11 window,
+so latency is an order-of-magnitude comparison across display servers. Memory
+and idle CPU are read from `/proc/<pid>` (process tree for desktop launchers)
+after the UI is ready, medians of 3 runs.
 
 ```sh
 cargo build --release

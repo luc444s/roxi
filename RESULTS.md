@@ -130,18 +130,33 @@ chequeo de versión puro; la comparativa de UI interactiva es la de abajo.
 
 | Herramienta | Runs | Primer frame/ventana (mediana) | p95 | RSS | PSS | Hilos | CPU ociosa |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Roxi (`roxi -dmenu`, PTY 80×24) | 15 | **5,85 ms** | 21,87 ms | **3,15 MiB** | **1,66 MiB** | 1 | **0,00 %** |
-| dmenu (X11) | 15 | 51,14 ms | 66,37 ms | 9,61 MiB | 5,29 MiB | 1 | 0,00 % |
-| Rofi (`rofi -dmenu`, X11) | 15 | 75,57 ms | 103,39 ms | 17,95 MiB | 9,66 MiB | 4 | 0,00 % |
+| Roxi (`roxi -dmenu`, PTY 80×24) | 15 | **5,68 ms** | 8,60 ms | **3,15 MiB** | **1,66 MiB** | 1 | **0,00 %** |
+| dmenu (X11) | 15 | 49,83 ms | 64,82 ms | 9,61 MiB | 5,28 MiB | 1 | 0,00 % |
+| Rofi (`rofi -dmenu`, X11) | 15 | 73,15 ms | 121,82 ms | 17,80 MiB | 9,66 MiB | 4 | 0,00 % |
+
+El harness verifica que el primer frame de Roxi muestre los 10 000 resultados
+completos: pasó en 15/15 ejecuciones (`Roxi reports 10,000 results`).
+
+### Modo lanzador de escritorio (X11)
+
+| Herramienta | Runs | Primera ventana | p95 | RSS | PSS | Hilos | CPU ociosa |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Roxi (`rterm` + `roxi -show drun`) | 15 | **8,29 ms** | 17,61 ms | **7,00 MiB** | **2,90 MiB** | 2 | **0,00 %** |
+| dmenu (`dmenu_path \| dmenu`) | 15 | 56,20 ms | 77,50 ms | 10,50 MiB | 4,42 MiB | 2 | 0,00 % |
+| Rofi (`rofi -show drun`) | 15 | 74,94 ms | 148,19 ms | 18,32 MiB | 9,68 MiB | 4 | 0,00 % |
 
 - Roxi escribe el primer frame completo en un PTY; dmenu y Rofi esperan a que
   `xwininfo -root -tree` vea su ventana X11 mapeada. Son servidores de display
   distintos, por lo que la latencia sirve como comparación de orden de
   magnitud.
 - RSS/PSS/pico e hilos se leen de `/proc/<pid>` con la lista ya visible;
-  memoria y CPU ociosa son medianas de 3 ejecuciones con ventana de 1 s.
+  memoria y CPU ociosa son medianas de 3 ejecuciones con ventana de 1 s. En
+  modo escritorio se suma el árbol de procesos completo (`rterm` + `roxi`).
+- En modo escritorio `dmenu_run` lee `$PATH` y Rofi/Roxi leen aplicaciones
+  `.desktop` instaladas, así que el tamaño de la lista depende de la máquina.
 - Reproducir: `cargo build --release && python3 benchmarks/compare.py`.
-  Se pueden fijar binarios con `ROXI_BIN`, `DMENU_BIN` y `ROFI_BIN`.
+  Se pueden fijar binarios con `ROXI_BIN`, `DMENU_BIN`, `ROFI_BIN` y
+  `RTERM_BIN`.
 
 ## Host terminal `rterm`: comparativa R3 vs R4
 
