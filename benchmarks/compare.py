@@ -17,8 +17,10 @@ frame/window for 10,000 input lines, resident memory (RSS/PSS), thread count
 and idle CPU over a one-second window. Roxi's first frame is checked to show
 all 10,000 results. A second section compares desktop launchers
 (``rterm -e roxi -show drun``, ``dmenu_path | dmenu`` and ``rofi -show drun``).
-Tools that are not installed are reported as skipped. ``dmenu`` and ``rofi``
-require an X11 ``DISPLAY``.
+The final section types the same 5-key query + Return into all three ``-dmenu``
+UIs and measures selection latency. Tools that are not installed are reported
+as skipped. ``dmenu`` and ``rofi`` require an X11 ``DISPLAY``, ``xwininfo`` and
+``libXtst`` for the search test.
 
 Override binary locations with ``ROXI_BIN``, ``RTERM_BIN``, ``DMENU_BIN`` and
 ``ROFI_BIN``.
@@ -26,6 +28,8 @@ Override binary locations with ``ROXI_BIN``, ``RTERM_BIN``, ``DMENU_BIN`` and
 
 from __future__ import annotations
 
+import ctypes
+import ctypes.util
 import math
 import os
 import pty
@@ -43,6 +47,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CLK_TCK = os.sysconf("SC_CLK_TCK")
 ITEMS = 10_000
+SEARCH_QUERY = "09999"
 
 
 def median(values: list[float]) -> float:
@@ -328,6 +333,154 @@ def x11_run(
     }
 
 
+def x11_send_keys(text: str) -> bool:
+    """Send text plus Return through XTest to the focused X11 client."""
+    x11_name = ctypes.util.find_library("X11")
+    xtst_name = ctypes.util.find_library("Xtst")
+    if not x11_name or not xtst_name:
+        return False
+    x11 = ctypes.CDLL(x11_name)
+    xtst = ctypes.CDLL(xtst_name)
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x11.XStringToKeysym.restype = ctypes.c_ulong
+    x11.XStringToKeysym.argtypes = [ctypes.c_char_p]
+    x11.XKeysymToKeycode.restype = ctypes.c_uint
+    x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    xtst.XTestFakeKeyEvent.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint,
+        ctypes.c_int,
+        ctypes.c_ulong,
+    ]
+    display = x11.XOpenDisplay(os.environ.get("DISPLAY", ":0").encode())
+    if not display:
+        return False
+    for name in [*text, "Return"]:
+        keysym = x11.XStringToKeysym(name.encode())
+        keycode = x11.XKeysymToKeycode(display, keysym)
+        if keycode == 0:
+            return False
+        xtst.XTestFakeKeyEvent(display, keycode, 1, 0)
+        xtst.XTestFakeKeyEvent(display, keycode, 0, 0)
+    x11.XSync(display, 0)
+    return True
+
+
+def x11_search_run(
+    binary: str,
+    args: list[str],
+    marker: str,
+    input_file: Path,
+    query: str,
+    settle: float = 0.3,
+) -> tuple[float | None, str]:
+    """Open an X11 menu, type query + Return, return latency and selection."""
+    env = dict(os.environ)
+    env.setdefault("DISPLAY", ":0")
+    with open(input_file, "rb") as stdin:
+        proc = subprocess.Popen(
+            [binary, *args],
+            stdin=stdin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            text=True,
+        )
+        try:
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    break
+                if x11_window_present(marker, env):
+                    break
+                time.sleep(0.002)
+            time.sleep(settle)
+            start = time.perf_counter_ns()
+            if not x11_send_keys(query):
+                return None, ""
+            try:
+                output, _ = proc.communicate(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                output, _ = proc.communicate()
+            elapsed_ms = (time.perf_counter_ns() - start) / 1_000_000.0
+            return elapsed_ms, output.strip()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
+def tui_search_run(binary: str, input_file: Path, query: str) -> tuple[float | None, str]:
+    """Open `roxi -dmenu` on a PTY, type query + Return, return latency/selection."""
+    stdin_fd = os.open(input_file, os.O_RDONLY)
+    output_file = tempfile.TemporaryFile()
+    pid, master = pty.fork()
+    if pid == 0:
+        try:
+            os.dup2(stdin_fd, 0)
+            os.dup2(output_file.fileno(), 1)
+            devnull = os.open("/dev/null", os.O_WRONLY)
+            os.dup2(devnull, 2)
+            env = dict(os.environ)
+            env.setdefault("TERM", "xterm-256color")
+            argv = [binary, "-dmenu"]
+            os.execve(argv[0], argv, env)
+        except BaseException:
+            os._exit(127)
+    os.close(stdin_fd)
+    screen = bytearray()
+    try:
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([master], [], [], 0.05)
+            if not ready:
+                continue
+            try:
+                chunk = os.read(master, 65536)
+            except OSError:
+                break
+            if not chunk:
+                break
+            screen.extend(chunk)
+            if b"Esc" in screen:
+                break
+        time.sleep(0.05)
+        start = time.perf_counter_ns()
+        os.write(master, query.encode("utf-8") + b"\r")
+        reaped = False
+        while time.perf_counter_ns() - start < 3_000_000_000:
+            ready, _, _ = select.select([master], [], [], 0.001)
+            if ready:
+                try:
+                    os.read(master, 65536)
+                except OSError:
+                    pass
+            done_pid, _ = os.waitpid(pid, os.WNOHANG)
+            if done_pid == pid:
+                reaped = True
+                break
+        elapsed_ms = (time.perf_counter_ns() - start) / 1_000_000.0
+        if not reaped:
+            try:
+                os.kill(pid, 9)
+            except ProcessLookupError:
+                pass
+            os.waitpid(pid, 0)
+            elapsed_ms = None
+    finally:
+        try:
+            os.close(master)
+        except OSError:
+            pass
+        output_file.seek(0)
+        selected = output_file.read().decode("utf-8", "replace").strip()
+        output_file.close()
+    return elapsed_ms, selected
+
+
 def summarize_runs(label: str, runs: list[dict[str, float | int | None]], startup_runs: int) -> dict[str, object]:
     first = [r["first_ms"] for r in runs if r["first_ms"] is not None]
     rss = [r["rss_kb"] for r in runs if r["rss_kb"]]
@@ -582,6 +735,71 @@ def main() -> int:
     else:
         print("[skip] no desktop launchers available to benchmark.")
         print()
+
+    print(f"## Search selection: type `{SEARCH_QUERY}` (5 keys) + Return over {ITEMS:,} lines")
+    print()
+    expected_item = "Item 09999 — Aplicación de prueba"
+    search_trials = 7
+    search_rows: list[tuple[str, list[float], int, int]] = []
+    if have_x11:
+        x11_ready = bool(shutil.which("xwininfo"))
+    else:
+        x11_ready = False
+    with tempfile.TemporaryDirectory() as tmp:
+        input_file = Path(tmp) / "items.txt"
+        make_input(input_file, ITEMS)
+
+        roxi_times: list[float] = []
+        roxi_ok = 0
+        for _ in range(search_trials):
+            elapsed, selected = tui_search_run(roxi, input_file, SEARCH_QUERY)
+            if elapsed is not None:
+                roxi_times.append(elapsed)
+            if selected == expected_item:
+                roxi_ok += 1
+        search_rows.append(("Roxi (`roxi -dmenu`, PTY)", roxi_times, roxi_ok, search_trials))
+
+        if dmenu and x11_ready:
+            dmenu_marker = r'\("dmenu"\s+"dmenu"\)'
+            dmenu_times: list[float] = []
+            dmenu_ok = 0
+            for _ in range(search_trials):
+                elapsed, selected = x11_search_run(
+                    dmenu, [], dmenu_marker, input_file, SEARCH_QUERY
+                )
+                if elapsed is not None:
+                    dmenu_times.append(elapsed)
+                if selected == expected_item:
+                    dmenu_ok += 1
+            search_rows.append(("dmenu (X11)", dmenu_times, dmenu_ok, search_trials))
+
+        if rofi and x11_ready:
+            rofi_marker = r'\("rofi"\s+"rofi"\)'
+            rofi_times: list[float] = []
+            rofi_ok = 0
+            for _ in range(search_trials):
+                elapsed, selected = x11_search_run(
+                    rofi, ["-dmenu"], rofi_marker, input_file, SEARCH_QUERY
+                )
+                if elapsed is not None:
+                    rofi_times.append(elapsed)
+                if selected == expected_item:
+                    rofi_ok += 1
+            search_rows.append(("Rofi (`rofi -dmenu`, X11)", rofi_times, rofi_ok, search_trials))
+
+    print("| Tool | Runs | Median | p95 | Selected expected item |")
+    print("| --- | ---: | ---: | ---: | ---: |")
+    for label, times, ok, trials in search_rows:
+        med = median(times) if times else None
+        p95 = percentile(times, 0.95) if times else None
+        print(f"| {label} | {len(times)} | **{fmt_ms(med)}** | {fmt_ms(p95)} | {ok}/{trials} |")
+    print()
+    print("All tools receive the same 5-keystroke query `09999` followed by Return")
+    print("with the menu already open and 10,000 input lines loaded; the clock")
+    print("runs from the first key to the selected line written to stdout.")
+    print("Roxi receives the event over a PTY; dmenu and Rofi receive XTest key")
+    print("events over X11. This includes per-key search and redraw work.")
+    print()
     return 0
 
 

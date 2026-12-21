@@ -149,10 +149,24 @@ completos: pasó en 15/15 ejecuciones (`Roxi reports 10,000 results`).
 | dmenu (`dmenu_path \| dmenu`) | 15 | 56,20 ms | 77,50 ms | 10,50 MiB | 4,42 MiB | 2 | 0,00 % |
 | Rofi (`rofi -show drun`) | 15 | 74,94 ms | 148,19 ms | 18,32 MiB | 9,68 MiB | 4 | 0,00 % |
 
+### Búsqueda: escribir `09999` (5 teclas) + Enter sobre 10 000 líneas
+
+Mismo query de 5 teclas para los tres, con el menú ya abierto; 7 corridas por
+herramienta. El tiempo corre desde la primera tecla hasta que la línea
+seleccionada se escribe en stdout e incluye búsqueda y redibujado por tecla.
+Todos seleccionaron `Item 09999 — Aplicación de prueba` en 7/7.
+
+| Herramienta | Mediana | p95 |
+| --- | ---: | ---: |
+| dmenu (X11) | **18,90 ms** | 37,87 ms |
+| Rofi (`rofi -dmenu`, X11) | 33,04 ms | 41,81 ms |
+| Roxi (`roxi -dmenu`, PTY) | 50,35 ms | 62,54 ms |
+
 - Roxi escribe el primer frame completo en un PTY; dmenu y Rofi esperan a que
   `xwininfo -root -tree` vea su ventana X11 mapeada. Son servidores de display
   distintos, por lo que la latencia sirve como comparación de orden de
-  magnitud.
+  magnitud. En búsqueda Roxi recibe la secuencia completa de 6 bytes por PTY
+  y dmenu/Rofi reciben 6 eventos XTest por X11 (5 teclas + Return).
 - RSS/PSS/pico e hilos se leen de `/proc/<pid>` con la lista ya visible;
   memoria y CPU ociosa son medianas de 3 ejecuciones con ventana de 1 s. En
   modo escritorio se suma el árbol de procesos completo (`rterm` + `roxi`).

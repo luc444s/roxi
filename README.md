@@ -113,6 +113,15 @@ so latency is an order-of-magnitude comparison across display servers. Memory
 and idle CPU are read from `/proc/<pid>` (process tree for desktop launchers)
 after the UI is ready, medians of 3 runs.
 
+Search latency with the same 5-keystroke query `09999` + Return over 10,000
+lines (menu already open, 7 runs; includes per-key search and redraw work):
+
+| Tool | Median | p95 | Correct selection |
+| --- | ---: | ---: | ---: |
+| dmenu (X11) | **18.90 ms** | 37.87 ms | 7/7 |
+| Rofi (`rofi -dmenu`, X11) | 33.04 ms | 41.81 ms | 7/7 |
+| Roxi (`roxi -dmenu`, PTY) | 50.35 ms | 62.54 ms | 7/7 |
+
 ```sh
 cargo build --release
 python3 benchmarks/compare.py
