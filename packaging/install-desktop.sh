@@ -6,6 +6,29 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+
+# Allow running directly from the GitHub raw URL, e.g.:
+#   curl -fsSL https://raw.githubusercontent.com/luc444s/roxi/master/packaging/install-desktop.sh | sh
+if [ ! -f "$ROOT/Cargo.toml" ]; then
+    command -v git >/dev/null 2>&1 || {
+        echo "rterm installer: git is required for the one-run remote install" >&2
+        exit 1
+    }
+    tmp_root=$(mktemp -d)
+    echo "Cloning https://github.com/luc444s/roxi.git ..."
+    if ! git clone --depth 1 https://github.com/luc444s/roxi.git "$tmp_root/roxi" >/dev/null 2>&1; then
+        echo "rterm installer: git clone failed" >&2
+        rm -rf "$tmp_root"
+        exit 1
+    fi
+    set +e
+    "$tmp_root/roxi/packaging/install-desktop.sh" "$@"
+    status=$?
+    set -e
+    rm -rf "$tmp_root"
+    exit "$status"
+fi
+
 PREFIX=${PREFIX:-/usr/local}
 BINDIR=${BINDIR:-$PREFIX/bin}
 APPDIR=${APPDIR:-$PREFIX/share/applications}

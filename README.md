@@ -1,5 +1,7 @@
 # Roxi
 
+[![GitHub](https://img.shields.io/badge/GitHub-luc444s%2Froxi-181717?logo=github)](https://github.com/luc444s/roxi)
+
 **A lightweight Rofi-like launcher written in Rust.**
 
 Roxi is a minimal, fast, terminal-native launcher designed for Linux. Inspired
@@ -8,16 +10,23 @@ display server or running background daemons.
 
 ## Why Roxi?
 
-- **Lightweight** — ~2 MiB of launcher memory usage with 10,000 entries.
+- **Lightweight** — ~2 MiB of launcher memory with 10,000 entries; the
+  optional `rterm` desktop host adds a single shared CPU framebuffer and keeps
+  total idle CPU at 0.00%.
 - **Fast** — sub-millisecond fuzzy search over 10,000 entries (0.28–0.62 ms
   measured on the development machine).
-- **Compact** — release binary under 500 KiB (496.8 KiB measured).
+- **Compact** — core release binary under 500 KiB (496.8 KiB); `rterm` release
+  host 893,680 bytes.
 - **Daemonless** — runs only when needed; no daemon, no systemd service, no
   idle RAM.
 - **Display-server agnostic** — the launcher itself is a pure ANSI/VT100 TUI
-  with no direct dependency on X11 or Wayland. The optional desktop host uses
-  `foot` on GNOME/Wayland.
-- **Zero Cargo dependencies** — no crates downloaded, no Electron, no WebView.
+  with no direct dependency on X11 or Wayland. The optional `rterm` desktop
+  host speaks both Wayland (`wl_shm`) and X11 (`x11rb` + MIT-SHM/PutImage) on
+  CPU only.
+- **Zero core dependencies** — the `roxi` crate has no Cargo dependencies;
+  the optional `rterm` host uses eight minimal crates (`libc`, `unicode-width`,
+  `vte`, `ab_glyph`, `wayland-client`, `wayland-protocols`, `xkbcommon`,
+  `x11rb`). No Electron, no WebView.
 - **Written in Rust**, with a hand-written terminal layer and no intermediate
   shell.
 - **Keyboard-first by design**, with optional mouse and hover support.
@@ -32,9 +41,10 @@ Roxi 0.1 includes:
 - `/themes`: three built-in themes (Catppuccin Mocha, Nord Dark, black & white)
   with persistent selection.
 - Full mouse support: click to select/launch, wheel scrolling, hover selection.
-- Single-shot desktop mode: `roxi --desktop` opens a centered, borderless
-  launcher window for a global shortcut such as `Super+D`, with one window per
-  desktop session and no resident process.
+- Single-shot desktop mode: `install-desktop.sh` installs the `roxi` + `rterm`
+  pair and binds `Super+D` to a centered, borderless launcher window (Wayland
+  or X11 auto-detected), with one window per desktop session and no resident
+  process. The legacy `roxi --desktop` foot host remains available.
 
 The TUI uses differential rendering, raw mode, the alternate screen,
 truecolor/ANSI palettes, and RAII restoration of the terminal (cursor,
@@ -74,19 +84,68 @@ python3 benchmarks/measure.py
 The complete per-query search table, startup samples and methodology notes are
 in [`RESULTS.md`](RESULTS.md).
 
+## Desktop host benchmarks (rterm R4)
+
+Measured on the same machine for `rterm --backend=wayland -e roxi -show drun`
+(88×22, scale 2×, release build; `--format=auto` selects RGB565 on GNOME/mutter
+and falls back to ARGB8888 otherwise):
+
+| Metric | R3 (ARGB8888) | R4 auto (RGB565) |
+| --- | ---: | ---: |
+| Total `rterm` + `roxi` RSS / PSS / USS | 9.01 / 4.92 / 2.070 MiB | **5.96 / 3.23 / 1.785 MiB** |
+| `wl_shm` buffer | 5.61 MiB | **2.81 MiB** |
+| Idle CPU | 0.00 % | **0.00 %** |
+| Startup latency (median, 25 runs) | 9.16 ms | 9.32 ms |
+| Full-frame render (ARGB / RGB565) | 560.1 µs | 452.5 µs / **408.1 µs** |
+| One dirty row render (ARGB / RGB565) | — | 17.8 µs / **16.0 µs** |
+| Framebuffer bytes per full frame | 11,770,880 B | 5,885,440 B (ARGB) / **2,942,720 B** (RGB565) |
+| Framebuffer bytes per dirty row | — | 267,520 B (ARGB) / **133,760 B** (RGB565) |
+
+R4 renders directly into the mapped `wl_shm` buffer, tracks dirty rows, maps
+the system font with `mmap`, compacts `Cell`/`Attrs` (12/8 bytes) and reuses
+input/grid buffers. X11 (`--backend=x11`) is CPU-only as well, with ARGB8888
+over MIT-SHM (or `PutImage` fallback), centered override-redirect window,
+keyboard and pointer input. Full methodology and per-process figures are in
+[`RESULTS.md`](RESULTS.md).
+
 ## Requirements
 
 - Linux (tested on Debian 13 trixie `aarch64`).
-- Stable Rust with edition 2024 support (`rust-version = "1.85"`).
-- Zero Cargo dependencies: no crates are fetched.
+- Stable Rust with edition 2024 support (`roxi` 1.85, workspace/`rterm` 1.86).
+- `roxi` core has zero Cargo dependencies; `rterm` fetches its eight minimal
+  crates listed above.
 - Optional desktop mode: `install-desktop.sh` installs the `rterm` CPU-only
   host (Wayland or X11, auto-detected); legacy `roxi --desktop` still accepts
-  `foot` as fallback.
+  `foot` as fallback. X11 needs an X server (`DISPLAY`), Wayland needs a
+  compositor (`WAYLAND_DISPLAY` or `$XDG_RUNTIME_DIR/wayland-0`), and both need
+  a monospace system font; Wayland also uses system `libxkbcommon`.
+
+## One-run install from GitHub
+
+Clone, build, uninstall previous desktop artifacts and install the complete
+launcher in a single command:
+
+```sh
+git clone --depth 1 https://github.com/luc444s/roxi.git /tmp/roxi && /tmp/roxi/packaging/install-desktop.sh
+```
+
+Or pipe the installer directly from the repository (it clones the repo into a
+temporary directory itself):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/luc444s/roxi/master/packaging/install-desktop.sh | sh
+```
+
+The script detects Wayland/X11, builds `roxi` + `rterm`, installs the `.desktop`
+entry, icon and `Super+D` shortcut. Run it from your desktop session; use
+`ROXI_BACKEND=wayland` or `ROXI_BACKEND=x11` to force the backend. Repository:
+[github.com/luc444s/roxi](https://github.com/luc444s/roxi).
 
 ## Build and install
 
-Building and installing are a single step with `install-desktop.sh`, which
-compiles the release binary and installs the complete desktop integration:
+Inside an existing checkout, building and installing are a single step with
+`install-desktop.sh`, which compiles the release binaries and installs the
+complete desktop integration:
 
 ```sh
 ./packaging/install-desktop.sh
@@ -94,7 +153,7 @@ compiles the release binary and installs the complete desktop integration:
 
 That one command:
 
-1. Runs `cargo build --release`.
+1. Runs `cargo build --release -p roxi -p rterm`.
 2. Uninstalls previous desktop artifacts (`roxi`, `rterm`, `.desktop`, icon)
    and installs `roxi` + `rterm` release binaries to `/usr/local/bin`
    (configurable with `PREFIX`, `BINDIR`, `APPDIR` or `ICONDIR`).
@@ -139,41 +198,63 @@ roxi                  # application menu (same as -show drun)
 roxi -show drun       # .desktop applications
 roxi -show run        # $PATH executables
 roxi -dmenu           # line selector from stdin
-roxi --desktop        # centered desktop launcher (drun in foot)
+
+rterm --backend=auto --single-instance -e roxi -show drun
+rterm --backend=wayland --format=rgb565 -e roxi -show drun
+rterm --backend=wayland --format=argb8888 -e roxi -show drun
+rterm --backend=x11 --scale 2 -e roxi -show drun
+
+roxi --desktop        # legacy foot host (kept for compatibility)
 roxi --help
 roxi --version
 ```
 
-### Desktop application (`--desktop` / `rterm`)
+### Desktop application (`rterm`)
 
-The installer configures the desktop entry and `Super+D` to run
-`rterm --backend=<wayland|x11> --single-instance -e roxi -show drun`: `rterm`
-is the project's minimal CPU-only terminal host with a single `wl_shm`
-Wayland buffer or X11 MIT-SHM/PutImage, damage by rows, RGB565/ARGB8888 for
-Wayland and ARGB8888 for X11, and no external terminal emulator. See
-[`rterm/README.md`](rterm/README.md) and [`RESULTS.md`](RESULTS.md).
+The installer configures `packaging/roxi.desktop` and `Super+D` to run the
+minimum command for the detected session:
+
+```sh
+rterm --backend=wayland --single-instance -e roxi -show drun
+# or on X11:
+rterm --backend=x11 --single-instance --scale=<n> -e roxi -show drun
+```
+
+`rterm` is the project's minimal terminal host: it spawns the command directly
+in a PTY (no shell), parses ANSI/VT100 incrementally with `vte`, renders by CPU
+with `ab_glyph` and draws directly into the mapped framebuffer:
+
+- **Wayland**: `wayland-client` + `wayland-protocols` (`xdg-shell`, `wl_shm`,
+  `wl_seat`, `wl_output`, `wl_pointer`, `wl_keyboard`), one `wl_shm` buffer per
+  size/scale (recreated only after `wl_buffer.release`), `surface.damage()` for
+  dirty rows only, no frame callbacks at idle, title `Roxi`, app_id `roxi`.
+  `--format=auto` uses RGB565 when the compositor advertises it (GNOME does)
+  and falls back to ARGB8888; `--format=rgb565`/`--format=argb8888` force each
+  format for benchmarks/visual comparisons.
+- **X11**: `x11rb`, MIT-SHM render buffer with `PutImage` fallback, centered
+  borderless override-redirect window stacked above, ARGB8888, X11 keymap and
+  pointer input. `--scale N` sets integer HiDPI scale (the installer detects it
+  from `GDK_SCALE`, `xrdb` or GNOME text-scaling-factor).
+- **Common**: auto-detects Wayland vs X11 (`XDG_SESSION_TYPE`,
+  `WAYLAND_DISPLAY`/`wayland-0`, `DISPLAY`), infers `WAYLAND_DISPLAY=wayland-0`
+  when launched from a GNOME keybinding without it, preserves the full
+  environment for launched apps, cleans up the PTY child on exit/SIGINT/SIGTERM,
+  and `--single-instance` uses a non-blocking `flock` on
+  `$XDG_RUNTIME_DIR/roxi-desktop.lock` shared with the legacy command (exits
+  silently if a launcher window is already open).
+- **Rendering/input**: `Attrs` 8 bytes, `Cell` 12 bytes, mmap'd system font
+  (no heap copy), glyph cache, colors 16/256/24-bit, bold/dim/underline/reverse,
+  wide/combining Unicode, SGR `1006` mouse reports; no GPU/EGL/Vulkan/dmabuf.
+
+The installer creates no daemon or systemd service; each invocation is
+single-shot and exits when an application is launched or cancelled.
 
 The legacy `roxi --desktop` (alias `--app`) command is still available: it
 starts a single `foot` window with `app-id=roxi`, no decorations
 (`csd.preferred=none`, `csd.size=0`), fixed size `88x22` characters, `14x10`
 padding and the active theme's background; inside it runs `roxi -show drun`.
-The launcher process returns immediately and the window disappears when an
-application is selected or cancelled: no daemon, no systemd service, no idle
-RAM.
-
-- `ROXI_DESKTOP_TERMINAL=/path/to/foot` overrides the host terminal.
-- If `WAYLAND_DISPLAY` is missing (for example when started by a GNOME
-  keybinding), `--desktop` infers `wayland-0` from
-  `$XDG_RUNTIME_DIR/wayland-0` and propagates it to `foot`, Roxi and launched
-  applications. This is required for clients such as Firefox.
-- Only one Roxi window can exist per desktop session: `roxi --desktop` takes a
-  non-blocking `flock` on `$XDG_RUNTIME_DIR/roxi-desktop.lock` (inherited by
-  the window) and exits silently if another window is already open. The lock is
-  released automatically when the window closes, and launched applications do
-  not inherit it.
-- `packaging/roxi.desktop` and `packaging/roxi.svg` provide the menu entry and
-  icon; `packaging/install-desktop.sh` installs them together with the
-  `Super+D` keybinding.
+It takes the shared `roxi-desktop.lock`, infers `WAYLAND_DISPLAY` when missing
+and accepts `ROXI_DESKTOP_TERMINAL=/path/to/foot`.
 
 ### `dmenu`
 
@@ -342,7 +423,7 @@ src/
     mod.rs             Re-exports
     parser.rs          `.desktop` parser and localized keys
     exec.rs            Shell-free tokenization and field codes
-    host.rs            Centered, borderless desktop window (foot)
+    host.rs            Legacy centered desktop window (foot)
     instance.rs        One-window-per-session lock (flock)
   modes/
     mod.rs             `Mode` trait and `Item`
@@ -366,10 +447,30 @@ tests/
 benchmarks/
   fuzzy.rs             10,000-entry benchmark
   measure.py           Binary size, startup, RSS, idle CPU and benchmark
+rterm/                 Minimal CPU-only terminal host (library + binary)
+  src/
+    cli.rs             --backend=auto|wayland|x11, --format, --single-instance, -e
+    grid.rs            Compact Cell (12 B) / Attrs (8 B), wide/Unicode grid
+    vt.rs              Incremental ANSI/VT100 terminal over vte
+    pty.rs             Direct PTY spawn without shell (libc)
+    input.rs           Key/UTF-8/Modifiers -> VT sequences + normalized events
+    mouse.rs           SGR 1006 mouse encoding
+    render.rs          ab_glyph CPU rasterizer, ARGB8888/RGB565, dirty rows
+    font.rs            Monospace discovery and mmap font loading
+    wayland.rs         Single wl_shm buffer, damage rows, RGB565/ARGB8888
+    wayland_input.rs   xkbcommon keyboard + wl_pointer
+    x11.rs             x11rb MIT-SHM/PutImage, override-redirect window, X11 input
+    window.rs          Common backend trait
+    lock.rs            --single-instance flock
+    host.rs            poll loop for PTY + window backend + signalfd
+  tests/
+    cli.rs             Binary CLI/errors integration tests
+    render.rs          Colors, formats, glyph cache, direct/dirty-row rendering
 packaging/
-  roxi.desktop         Application menu entry
+  roxi.desktop         Application menu entry (Exec rewritten by installer)
   roxi.svg             Icon
-  install-desktop.sh   Desktop installation and Super+D shortcut
+  install-desktop.sh   Builds + uninstalls old + installs roxi/rterm + detects
+                       Wayland/X11 + configures .desktop, Super+D and Forge
 ```
 
 Key decisions:
@@ -402,9 +503,11 @@ python3 benchmarks/measure.py
 ```
 
 Real results from this machine (Debian 13 `aarch64`, Rust 1.100.1) are in
-[`RESULTS.md`](RESULTS.md). Current summary: 123 tests passing, release binary
-508,712 bytes (496.8 KiB), RSS 1.92 MiB with 10,000 entries, 0.00% idle CPU and
-fuzzy search 283–621 µs depending on the query.
+[`RESULTS.md`](RESULTS.md). Current workspace summary: **165 tests passing**
+(123 `roxi` + 42 `rterm`), `roxi` release binary 508,712 bytes (496.8 KiB),
+`rterm` release binary 893,680 bytes, `roxi` RSS 1.92 MiB with 10,000 entries,
+`rterm` + `roxi` desktop host 5.96 MiB RSS / 3.23 MiB PSS / 1.785 MiB USS and
+0.00% idle CPU, and fuzzy search 283–621 µs depending on the query.
 
 ## Phase 1.0 limitations
 
@@ -420,14 +523,22 @@ fuzzy search 283–621 µs depending on the query.
   invalid UTF-8 with an error.
 - No daemon, persistent cache, custom indexing, history, animations,
   configurable themes, icons, window switcher or plugins.
+- `rterm` is a terminal host, not a full terminal emulator: it implements the
+  ANSI/VT subset Roxi needs (plus common sequences) and has no IME, clipboard,
+  scrollback persistence, text selection, ligatures or sixel. The X11 backend
+  uses the core X11 keymap (no compose/IME). The in-process Roxi fast path is
+  not implemented; the universal ANSI/TUI host is kept.
 - Terminal restoration on panic depends on `Drop` during unwind; the standard
   panic message may print before screen restoration completes.
 - The test environment had neither `hyperfine` nor `/usr/bin/time`; metrics come
   from `perf_counter_ns`, `forkpty`, `/proc` and `ps`, as detailed in
-  `RESULTS.md`. Descriptor launch was verified with a real `foot` process,
-  GNOME's keybinding environment and Firefox; exact window pixel position was
-  not captured due to unavailable screenshot permissions, and `x86_64` was not
-  built on this machine.
+  `RESULTS.md`. Desktop launch was verified with the real GNOME/mutter Wayland
+  session (`rterm --backend=wayland`, GNOME keybinding environment, Firefox)
+  and with X11 under Xvfb (`rterm --backend=x11`, centered window and Escape
+  input via xdotool); legacy `roxi --desktop` was verified with a real `foot`
+  process. Exact Wayland window pixel position was not captured due to
+  unavailable screenshot permissions, and `x86_64` was not built on this
+  machine.
 
 ## License
 
