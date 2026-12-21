@@ -29,6 +29,37 @@ if [ ! -f "$ROOT/Cargo.toml" ]; then
     exit "$status"
 fi
 
+RTERM_REPO=${RTERM_REPO:-https://github.com/luc444s/rterm.git}
+RTERM_DIR=${RTERM_DIR:-}
+RTERM_TEMP=
+if [ -z "$RTERM_DIR" ]; then
+    if [ -f "$ROOT/../rterm/Cargo.toml" ]; then
+        RTERM_DIR=$(CDPATH= cd -- "$ROOT/../rterm" && pwd)
+    else
+        command -v git >/dev/null 2>&1 || {
+            echo "installer: git is required to fetch rterm" >&2
+            exit 1
+        }
+        RTERM_TEMP=$(mktemp -d)
+        echo "Cloning $RTERM_REPO ..."
+        if ! git clone --depth 1 "$RTERM_REPO" "$RTERM_TEMP/rterm" >/dev/null 2>&1; then
+            echo "installer: failed to clone rterm from $RTERM_REPO" >&2
+            rm -rf "$RTERM_TEMP"
+            exit 1
+        fi
+        RTERM_DIR="$RTERM_TEMP/rterm"
+    fi
+fi
+if [ -z "$RTERM_TEMP" ]; then
+    :
+else
+    trap 'rm -rf "$RTERM_TEMP"' EXIT HUP INT TERM
+fi
+if [ ! -f "$RTERM_DIR/Cargo.toml" ]; then
+    echo "installer: rterm source not found at $RTERM_DIR" >&2
+    exit 1
+fi
+
 usage() {
     cat <<'USAGE'
 Usage: install-desktop.sh [--backend=auto|wayland|x11] [--configure-desktop]
@@ -36,6 +67,8 @@ Usage: install-desktop.sh [--backend=auto|wayland|x11] [--configure-desktop]
   --configure-desktop   Also change global GNOME/Forge preferences
                         (center-new-windows, Forge float/already-on-top/focus-on-hover)
                         or set ROXI_CONFIGURE_DESKTOP=1.
+Environment: RTERM_DIR=/path/to/rterm (local checkout) or
+             RTERM_REPO=https://github.com/luc444s/rterm.git.
 USAGE
 }
 
@@ -105,14 +138,15 @@ if [ "$BACKEND" = x11 ]; then
 fi
 
 cd "$ROOT"
-cargo build --release -p roxi -p rterm
+cargo build --release -p roxi
+(cd "$RTERM_DIR" && cargo build --release)
 
 # ---- Uninstall previous installation ---------------------------------------
 rm -f "$BINDIR/roxi" "$BINDIR/rterm" "$APPDIR/roxi.desktop" "$ICONDIR/roxi.svg"
 
 # ---- Install new binaries and desktop entry --------------------------------
 install -Dm755 target/release/roxi "$BINDIR/roxi"
-install -Dm755 target/release/rterm "$BINDIR/rterm"
+install -Dm755 "$RTERM_DIR/target/release/rterm" "$BINDIR/rterm"
 install -Dm644 packaging/roxi.svg "$ICONDIR/roxi.svg"
 
 LAUNCH="$BINDIR/rterm --backend=$BACKEND --single-instance"

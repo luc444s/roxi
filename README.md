@@ -18,7 +18,7 @@ no systemd service, no GPU and no heavy GUI framework.
 - **Fast** — sub-millisecond fuzzy search over 10,000 entries (0.28–0.62 ms
   measured on the development machine).
 - **Compact** — core release binary under 500 KiB (496.8 KiB); `rterm` release
-  host 893,680 bytes.
+  host 918,256 bytes.
 - **Daemonless** — runs only when needed; no daemon, no systemd service, no
   idle RAM.
 - **Display-server agnostic** — the launcher itself is a pure ANSI/VT100 TUI
@@ -141,7 +141,8 @@ python3 benchmarks/compare.py
 
 ## Desktop host benchmarks (rterm R4)
 
-Measured on the same machine for `rterm --backend=wayland -e roxi -show drun`
+`rterm` is developed as an independent project; the figures below are kept
+here for reference. Measured on the same machine for `rterm --backend=wayland -e roxi -show drun`
 (88×22, scale 2×, release build; `--format=auto` selects RGB565 on GNOME/mutter
 and falls back to ARGB8888 otherwise):
 
@@ -166,9 +167,10 @@ keyboard and pointer input. Full methodology and per-process figures are in
 ## Requirements
 
 - Linux (tested on Debian 13 trixie `aarch64`).
-- Stable Rust with edition 2024 support (`roxi` 1.85, workspace/`rterm` 1.86).
-- `roxi` core has zero Cargo dependencies; `rterm` fetches its eight minimal
-  crates listed above.
+- Stable Rust with edition 2024 support (`roxi` 1.85; independent `rterm`
+  project 1.86).
+- `roxi` core has zero Cargo dependencies; `rterm` (separate repository)
+  fetches its eight minimal crates listed above.
 - Optional desktop mode: `install-desktop.sh` installs the `rterm` CPU-only
   host (Wayland or X11, auto-detected); legacy `roxi --desktop` still accepts
   `foot` as fallback. X11 needs an X server (`DISPLAY`), Wayland needs a
@@ -191,8 +193,11 @@ temporary directory itself):
 curl -fsSL https://raw.githubusercontent.com/luc444s/roxi/master/packaging/install-desktop.sh | sh
 ```
 
-The script detects Wayland/X11, builds `roxi` + `rterm`, installs the `.desktop`
-entry, icon and `Super+D` shortcut. Run it from your desktop session; use
+The script detects Wayland/X11, builds `roxi` and the independent `rterm`
+host, installs the `.desktop` entry, icon and `Super+D` shortcut. `rterm` is
+built from a sibling checkout (`../rterm`) or cloned from
+[github.com/luc444s/rterm](https://github.com/luc444s/rterm) (`RTERM_REPO` /
+`RTERM_DIR` override). Run it from your desktop session; use
 `ROXI_BACKEND=wayland` or `ROXI_BACKEND=x11` to force the backend. Global
 GNOME/Forge preferences are **opt-in**: pass `--configure-desktop` (or set
 `ROXI_CONFIGURE_DESKTOP=1`) to let the installer change
@@ -212,7 +217,8 @@ complete desktop integration:
 
 That one command:
 
-1. Runs `cargo build --release -p roxi -p rterm`.
+1. Builds `roxi` (`cargo build --release -p roxi`) and `rterm` from its
+   independent project checkout/repository (`RTERM_DIR` / `RTERM_REPO`).
 2. Uninstalls previous desktop artifacts (`roxi`, `rterm`, `.desktop`, icon)
    and installs `roxi` + `rterm` release binaries to `/usr/local/bin`
    (configurable with `PREFIX`, `BINDIR`, `APPDIR` or `ICONDIR`).
@@ -512,25 +518,6 @@ benchmarks/
   fuzzy.rs             10,000-entry benchmark
   measure.py           Binary size, startup, RSS, idle CPU and benchmark
   compare.py           dmenu vs Rofi vs Roxi comparison harness
-rterm/                 Minimal CPU-only terminal host (library + binary)
-  src/
-    cli.rs             --backend=auto|wayland|x11, --format, --single-instance, -e
-    grid.rs            Compact Cell (12 B) / Attrs (8 B), wide/Unicode grid
-    vt.rs              Incremental ANSI/VT100 terminal over vte
-    pty.rs             Direct PTY spawn without shell (libc)
-    input.rs           Key/UTF-8/Modifiers -> VT sequences + normalized events
-    mouse.rs           SGR 1006 mouse encoding
-    render.rs          ab_glyph CPU rasterizer, ARGB8888/RGB565, dirty rows
-    font.rs            Monospace discovery and mmap font loading
-    wayland.rs         Single wl_shm buffer, damage rows, RGB565/ARGB8888
-    wayland_input.rs   xkbcommon keyboard + wl_pointer
-    x11.rs             x11rb MIT-SHM/PutImage, override-redirect window, X11 input
-    window.rs          Common backend trait
-    lock.rs            --single-instance flock
-    host.rs            poll loop for PTY + window backend + signalfd
-  tests/
-    cli.rs             Binary CLI/errors integration tests
-    render.rs          Colors, formats, glyph cache, direct/dirty-row rendering
 packaging/
   roxi.desktop         Application menu entry (Exec rewritten by installer)
   roxi.svg             Icon
@@ -570,12 +557,14 @@ python3 benchmarks/compare.py
 ```
 
 Real results from this machine (Debian 13 `aarch64`, Rust 1.100.1) are in
-[`RESULTS.md`](RESULTS.md). Current workspace summary: **170 tests passing**
-(128 `roxi` + 42 `rterm`); cross-compiled `roxi` passes its full 123-test suite
-on `x86_64` and `i686` under QEMU user-mode. `roxi` release binary 508,712
-bytes (496.8 KiB), `rterm` 893,680 bytes; `roxi` RSS 1.92 MiB with 10,000
-entries; `rterm` + `roxi` desktop host 5.96 MiB RSS / 3.23 MiB PSS / 1.785 MiB
-USS and 0.00% idle CPU; fuzzy search 283–621 µs depending on the query.
+[`RESULTS.md`](RESULTS.md). Current summary: **128 tests passing in Roxi**
+(plus 42 in the independent `rterm` project); cross-compiled `roxi` passes its
+full 128-test suite on `x86_64` and `i686` under QEMU user-mode. `roxi`
+release binary 508,712 bytes (496.8 KiB); `rterm` 918,256 bytes; `roxi` RSS
+1.92 MiB with 10,000 entries; `rterm` + `roxi` desktop host 5.96 MiB RSS /
+3.23 MiB PSS / 1.785 MiB USS and 0.00% idle CPU; fuzzy search 283–621 µs
+depending on the query. `rterm` lives in its own repository with its own
+`RESULTS.md` and benchmark history.
 
 ## Phase 1.0 limitations
 
