@@ -8,11 +8,17 @@ Roxi is a minimal, fast, terminal-native launcher designed for Linux. Inspired
 by Rofi, it provides a keyboard-driven experience without relying on a specific
 display server or running background daemons.
 
+**RAM is the point.** The launcher core uses **0.86 MiB RSS** with 100 entries
+and **1.92 MiB RSS** with 10,000 entries. With the optional CPU-only desktop
+host (`rterm` + Roxi, Wayland RGB565), the complete idle footprint is
+**5.96 MiB RSS / 3.23 MiB PSS / 1.785 MiB USS** at **0.00% idle CPU** — no
+daemon, no systemd service, no background process, no GPU framebuffer copy.
+
 ## Why Roxi?
 
-- **Lightweight** — ~2 MiB of launcher memory with 10,000 entries; the
-  optional `rterm` desktop host adds a single shared CPU framebuffer and keeps
-  total idle CPU at 0.00%.
+- **Lightweight** — **1.92 MiB RSS** for the launcher with 10,000 entries;
+  the complete `rterm` + Roxi desktop host stays at **3.23 MiB PSS** total
+  (2.81 MiB shared RGB565 framebuffer), with **0.00% idle CPU**.
 - **Fast** — sub-millisecond fuzzy search over 10,000 entries (0.28–0.62 ms
   measured on the development machine).
 - **Compact** — core release binary under 500 KiB (496.8 KiB); `rterm` release
