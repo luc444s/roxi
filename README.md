@@ -86,6 +86,28 @@ python3 benchmarks/measure.py
 The complete per-query search table, startup samples and methodology notes are
 in [`RESULTS.md`](RESULTS.md).
 
+## Comparison with dmenu and Rofi
+
+`benchmarks/compare.py` measures the shared line-selector mode (`-dmenu`)
+against installed `dmenu` and `rofi` binaries. Results on Linux Mint 22.3
+`x86_64` with dmenu 5.2 and Rofi 1.7.5, 10,000 input lines:
+
+| Tool | Binary | First frame / window | RSS | PSS | Threads | Idle CPU |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Roxi (`roxi -dmenu`, PTY) | **553.2 KiB** | **5.85 ms** | **3.15 MiB** | **1.66 MiB** | 1 | **0.00 %** |
+| dmenu (X11) | 34.4 KiB | 51.14 ms | 9.61 MiB | 5.29 MiB | 1 | 0.00 % |
+| Rofi (`rofi -dmenu`, X11) | 507.6 KiB | 75.57 ms | 17.95 MiB | 9.66 MiB | 4 | 0.00 % |
+
+Roxi renders in a terminal PTY while dmenu/Rofi map an X11 window, so latency
+is an order-of-magnitude comparison across display servers. Memory and idle
+CPU are read from `/proc/<pid>` after the UI is ready, medians of 3 runs.
+
+```sh
+cargo build --release
+python3 benchmarks/compare.py
+# Optional: ROFI_BIN=/path/to/rofi DMENU_BIN=/path/to/dmenu
+```
+
 ## Desktop host benchmarks (rterm R4)
 
 Measured on the same machine for `rterm --backend=wayland -e roxi -show drun`
@@ -456,6 +478,7 @@ tests/
 benchmarks/
   fuzzy.rs             10,000-entry benchmark
   measure.py           Binary size, startup, RSS, idle CPU and benchmark
+  compare.py           dmenu vs Rofi vs Roxi comparison harness
 rterm/                 Minimal CPU-only terminal host (library + binary)
   src/
     cli.rs             --backend=auto|wayland|x11, --format, --single-instance, -e
@@ -510,6 +533,7 @@ cargo test
 cargo build --release
 cargo bench --bench fuzzy
 python3 benchmarks/measure.py
+python3 benchmarks/compare.py
 ```
 
 Real results from this machine (Debian 13 `aarch64`, Rust 1.100.1) are in

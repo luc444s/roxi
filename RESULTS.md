@@ -109,6 +109,40 @@ y no asigna memoria por candidato; el camino ASCII usa máscaras de bits por
 consulta y un test comparativo comprueba que produce exactamente la misma
 puntuación que el camino general Unicode.
 
+## Comparativa con dmenu y Rofi
+
+`benchmarks/compare.py` mide el modo selector común (`-dmenu`) de Roxi, dmenu
+y Rofi con 10 000 líneas de entrada. Medición real en Linux Mint 22.3
+`x86_64` (Python 3.12.3) con `dmenu 5.2` y `Rofi 1.7.5`.
+
+### Tamaño y arranque CLI
+
+| Herramienta | Binario | Arranque CLI (mediana, 100 runs) | p95 |
+| --- | ---: | ---: | ---: |
+| Roxi (`roxi --version`) | **553,2 KiB** | **1,265 ms** | 1,526 ms |
+| dmenu (`dmenu -v`) | 34,4 KiB | 2,865 ms | 4,160 ms |
+| Rofi (`rofi -v`) | 507,6 KiB | 8,544 ms | 9,979 ms |
+
+`rofi -v` carga su stack GTK/GIO, así que esa fila no es comparable con un
+chequeo de versión puro; la comparativa de UI interactiva es la de abajo.
+
+### TUI/X11 interactiva (`-dmenu`, 10 000 líneas)
+
+| Herramienta | Runs | Primer frame/ventana (mediana) | p95 | RSS | PSS | Hilos | CPU ociosa |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Roxi (`roxi -dmenu`, PTY 80×24) | 15 | **5,85 ms** | 21,87 ms | **3,15 MiB** | **1,66 MiB** | 1 | **0,00 %** |
+| dmenu (X11) | 15 | 51,14 ms | 66,37 ms | 9,61 MiB | 5,29 MiB | 1 | 0,00 % |
+| Rofi (`rofi -dmenu`, X11) | 15 | 75,57 ms | 103,39 ms | 17,95 MiB | 9,66 MiB | 4 | 0,00 % |
+
+- Roxi escribe el primer frame completo en un PTY; dmenu y Rofi esperan a que
+  `xwininfo -root -tree` vea su ventana X11 mapeada. Son servidores de display
+  distintos, por lo que la latencia sirve como comparación de orden de
+  magnitud.
+- RSS/PSS/pico e hilos se leen de `/proc/<pid>` con la lista ya visible;
+  memoria y CPU ociosa son medianas de 3 ejecuciones con ventana de 1 s.
+- Reproducir: `cargo build --release && python3 benchmarks/compare.py`.
+  Se pueden fijar binarios con `ROXI_BIN`, `DMENU_BIN` y `ROFI_BIN`.
+
 ## Host terminal `rterm`: comparativa R3 vs R4
 
 Mediciones reales realizadas en la misma máquina (`aarch64`, Debian 13,
