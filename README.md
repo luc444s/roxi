@@ -4,21 +4,15 @@
 
 **A lightweight Rofi-like launcher written in Rust.**
 
-Roxi is a minimal, fast, terminal-native launcher designed for Linux. Inspired
-by Rofi, it provides a keyboard-driven experience without relying on a specific
-display server or running background daemons.
-
-**RAM is the point.** The launcher core uses **0.86 MiB RSS** with 100 entries
-and **1.92 MiB RSS** with 10,000 entries. With the optional CPU-only desktop
-host (`rterm` + Roxi, Wayland RGB565), the complete idle footprint is
-**5.96 MiB RSS / 3.23 MiB PSS / 1.785 MiB USS** at **0.00% idle CPU** — no
-daemon, no systemd service, no background process, no GPU framebuffer copy.
+Roxi is a lightweight, rofi-like launcher using **~5 MB of RAM** — fast,
+minimal, terminal-native and designed for Linux. Inspired by Rofi, it provides
+a keyboard-driven experience without a daemon, a systemd service, a GPU or a
+heavy GUI framework.
 
 ## Why Roxi?
 
-- **Lightweight** — **1.92 MiB RSS** for the launcher with 10,000 entries;
-  the complete `rterm` + Roxi desktop host stays at **3.23 MiB PSS** total
-  (2.81 MiB shared RGB565 framebuffer), with **0.00% idle CPU**.
+- **Lightweight** — ~5 MB RAM end-to-end for the desktop launcher; ~2 MB for
+  the core with 10,000 entries, and 0.00% idle CPU.
 - **Fast** — sub-millisecond fuzzy search over 10,000 entries (0.28–0.62 ms
   measured on the development machine).
 - **Compact** — core release binary under 500 KiB (496.8 KiB); `rterm` release
