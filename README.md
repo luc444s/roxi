@@ -41,6 +41,39 @@ truecolor/ANSI palettes, and RAII restoration of the terminal (cursor,
 alternate screen, termios, mouse reporting and signal mask), including panic
 unwinding.
 
+## Screenshots
+
+![Roxi drun in Catppuccin Mocha](docs/screenshots/drun-catppuccin.png)
+
+| Nord Dark (`drun` search) | Black & white (`dmenu`) |
+| --- | --- |
+| ![Roxi drun in Nord Dark](docs/screenshots/drun-nord-dark.png) | ![Roxi dmenu in monochrome](docs/screenshots/dmenu-mono.png) |
+
+![Roxi theme picker opened with /themes](docs/screenshots/themes.png)
+
+## Initial benchmarks
+
+Measured for Roxi 0.1 on Debian 13 trixie `aarch64` with Rust 1.100.1 using
+`benchmarks/measure.py` (release profile as defined in `Cargo.toml`):
+
+| Benchmark | Result |
+| --- | --- |
+| Release binary | **496.8 KiB** (508,712 bytes) |
+| Warm process startup (`roxi --version`, spawn to exit) | **0.660 ms** median (p95 0.750 ms) |
+| Interactive TUI startup, 100 entries (`-dmenu` first frame) | **1.817 ms** median (p95 2.221 ms) |
+| Interactive TUI startup, 10,000 entries (`-dmenu` first frame) | **2.976 ms** median (p95 3.589 ms) |
+| Resident memory, 10,000 entries | **1.92 MiB** median (peak 1.92 MiB) |
+| Idle CPU, 10,000 entries | **0.00 %** (1 s idle window) |
+| Fuzzy search over 10,000 entries | **283–621 µs** (0.28–0.62 ms) depending on the query |
+
+```sh
+cargo bench --bench fuzzy
+python3 benchmarks/measure.py
+```
+
+The complete per-query search table, startup samples and methodology notes are
+in [`RESULTS.md`](RESULTS.md).
+
 ## Requirements
 
 - Linux (tested on Debian 13 trixie `aarch64`).
