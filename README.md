@@ -94,9 +94,9 @@ against installed `dmenu` and `rofi` binaries. Results on Linux Mint 22.3
 
 | Tool | Binary | First frame / window | RSS | PSS | Threads | Idle CPU |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Roxi (`roxi -dmenu`, PTY) | **553.2 KiB** | **5.68 ms** | **3.15 MiB** | **1.66 MiB** | 1 | **0.00 %** |
-| dmenu (X11) | 34.4 KiB | 49.83 ms | 9.61 MiB | 5.28 MiB | 1 | 0.00 % |
-| Rofi (`rofi -dmenu`, X11) | 507.6 KiB | 73.15 ms | 17.80 MiB | 9.66 MiB | 4 | 0.00 % |
+| Roxi (`roxi -dmenu`, PTY) | **555.2 KiB** | **4.75 ms** | **3.16 MiB** | **1.67 MiB** | 1 | **0.00 %** |
+| dmenu (X11) | 34.4 KiB | 47.26 ms | 9.68 MiB | 5.31 MiB | 1 | 0.00 % |
+| Rofi (`rofi -dmenu`, X11) | 507.6 KiB | 81.07 ms | 17.89 MiB | 9.67 MiB | 4 | 0.00 % |
 
 The harness verifies that Roxi's first frame reports all **10,000** results
 (passed 15/15 runs). Desktop launcher mode (`rterm -e roxi -show drun`,
@@ -104,9 +104,9 @@ The harness verifies that Roxi's first frame reports all **10,000** results
 
 | Tool | First window | RSS | PSS | Threads | Idle CPU |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Roxi (`rterm` 972.7 KiB + `roxi`) | **8.29 ms** | **7.00 MiB** | **2.90 MiB** | 2 | **0.00 %** |
-| dmenu (`dmenu_path \| dmenu`) | 56.20 ms | 10.50 MiB | 4.42 MiB | 2 | 0.00 % |
-| Rofi (`rofi -show drun`) | 74.94 ms | 18.32 MiB | 9.68 MiB | 4 | 0.00 % |
+| Roxi (`rterm` 972.7 KiB + `roxi`) | **9.77 ms** | **7.00 MiB** | **2.89 MiB** | 2 | **0.00 %** |
+| dmenu (`dmenu_path \| dmenu`) | 52.34 ms | 10.61 MiB | 4.47 MiB | 2 | 0.00 % |
+| Rofi (`rofi -show drun`) | 73.54 ms | 18.36 MiB | 9.70 MiB | 4 | 0.00 % |
 
 Roxi `-dmenu` renders in a terminal PTY while dmenu/Rofi map an X11 window,
 so latency is an order-of-magnitude comparison across display servers. Memory
@@ -121,6 +121,17 @@ lines (menu already open, 7 runs; includes per-key search and redraw work):
 | Roxi (`roxi -dmenu`, PTY) | **11.73 ms** | 14.05 ms | 7/7 |
 | dmenu (X11) | 22.53 ms | 30.38 ms | 7/7 |
 | Rofi (`rofi -dmenu`, X11) | 32.44 ms | 65.92 ms | 7/7 |
+
+Every item in that list contains `—` and `ó`. Before Roxi learned to keep its
+ASCII-query fast path on non-ASCII candidates, the same query took **50.35 ms**
+(Unicode DP fallback); after the optimization it takes **11.73 ms** (and
+**8.14 ms** on an ASCII-only list):
+
+| Query over 10,000 accented items | Before | After |
+| --- | ---: | ---: |
+| `0` | 7.54 ms | **2.49 ms** |
+| `09` | 15.51 ms | **4.55 ms** |
+| `09999` | 49.58 ms | **9.91 ms** |
 
 ```sh
 cargo build --release
