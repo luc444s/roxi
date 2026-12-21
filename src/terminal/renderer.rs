@@ -110,7 +110,21 @@ impl Line<'_> {
     /// columns are reserved between the two. If nothing fits, the whole
     /// remainder is filled with `fill_style`.
     pub fn finish_right(&mut self, text: &str, style: Style, fill_style: Style, min_gap: usize) {
-        let available = self.width.saturating_sub(self.cols).saturating_sub(min_gap);
+        self.finish_right_padded(text, style, fill_style, min_gap, 0);
+    }
+
+    /// Like [`Line::finish_right`], reserving `right_gap` columns between the
+    /// right-aligned text and the right edge (filled with `fill_style`).
+    pub fn finish_right_padded(
+        &mut self,
+        text: &str,
+        style: Style,
+        fill_style: Style,
+        min_gap: usize,
+        right_gap: usize,
+    ) {
+        let right_edge = self.width.saturating_sub(right_gap);
+        let available = right_edge.saturating_sub(self.cols).saturating_sub(min_gap);
         if available == 0 || text.is_empty() {
             self.fill_to_end(fill_style);
             return;
@@ -120,7 +134,7 @@ impl Line<'_> {
             self.fill_to_end(fill_style);
             return;
         }
-        let pad = self.width.saturating_sub(self.cols + target);
+        let pad = right_edge.saturating_sub(self.cols + target);
         self.fill(pad, fill_style);
         self.push(text, style);
         self.fill_to_end(fill_style);

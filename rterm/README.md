@@ -1,9 +1,9 @@
 # rterm
 
 `rterm` es el núcleo mínimo de terminal propio de Roxi. Incluye una librería
-Rust (edición 2024) y un binario de desarrollo `rterm` que lanza un programa en
-un PTY, interpreta su salida ANSI/VT y la pinta en una ventana Wayland por CPU
-(`wl_shm`), sin `foot`, sin X11 y sin GPU.
+Rust (edición 2024) y un binario `rterm` que lanza un programa en un PTY,
+interpreta su salida ANSI/VT y la pinta en una ventana Wayland (`wl_shm`) o X11
+(`x11rb` + MIT-SHM/PutImage) por CPU, sin `foot` y sin GPU.
 
 ## Alcance actual
 
@@ -40,8 +40,13 @@ un PTY, interpreta su salida ANSI/VT y la pinta en una ventana Wayland por CPU
   `--format=auto|rgb565|argb8888` (auto usa RGB565 si el compositor lo anuncia;
   fallback automático a ARGB8888), sin frame callbacks en reposo y escala
   HiDPI entera por `--scale` o `wl_output`.
-- `host`: reutiliza los buffers de eventos de entrada y la copia previa del
-  grid entre frames sin allocaciones por frame.
+- `x11`: backend X11 CPU-only con `x11rb`, ventana override-redirect centrada,
+  sin bordes y encima, ARGB8888 renderizado sobre segmento MIT-SHM (fallback
+  PutImage), teclado por mapa X11 (XKB keymap del servidor) y ratón.
+- `host`: detecta backend (`auto`), infiere `WAYLAND_DISPLAY` si el lanzador
+  no lo trae, reutiliza los buffers de eventos de entrada y la copia previa del
+  grid entre frames sin allocaciones por frame; `--single-instance` usa un
+  `flock` en `$XDG_RUNTIME_DIR/roxi-desktop.lock`.
 - `wayland_input`: teclado con `xkbcommon` (keymap del compositor,
   modificadores, cursor/edición/función, UTF-8, Ctrl/Alt) y ratón mapeado a
   celdas.
@@ -54,27 +59,32 @@ un PTY, interpreta su salida ANSI/VT y la pinta en una ventana Wayland por CPU
 ```sh
 cargo build -p rterm
 target/debug/rterm --backend=wayland -e roxi -show drun
+target/debug/rterm --backend=x11 -e roxi -show drun
+target/debug/rterm --backend=auto --single-instance -e roxi -show drun
 ```
 
-Opciones: `--backend=wayland` (o `--backend wayland`),
-`--format=auto|rgb565|argb8888`, `-e CMD [ARGS...]`, `--cols N`, `--rows N`,
-`--font PATH`, `--scale N`, `--help`, `--version`. Por defecto usa 88×22
-celdas y `--format=auto` (RGB565 si el compositor lo anuncia, si no ARGB8888).
-`--format=rgb565` y `--format=argb8888` fuerzan cada formato para benchmarks o
-comparaciones visuales; forzar RGB565 sin soporte del compositor es error.
-Backends no soportados (`x11`, `tty`, `fbdev`) y la falta de `-e` devuelven
-error con código distinto de cero.
+Opciones: `--backend=auto|wayland|x11` (o `--backend wayland`),
+`--format=auto|rgb565|argb8888`, `--single-instance`, `-e CMD [ARGS...]`,
+`--cols N`, `--rows N`, `--font PATH`, `--scale N`, `--help`, `--version`.
+Por defecto usa 88×22 celdas, `backend=auto` (prefiere Wayland si la sesión lo
+indica o existe `WAYLAND_DISPLAY`/`wayland-0`; si no, X11 con `DISPLAY`) y
+`--format=auto` (RGB565 si el compositor Wayland lo anuncia, si no ARGB8888;
+X11 usa ARGB8888). `--format=rgb565` y `--format=argb8888` fuerzan cada formato
+Wayland para benchmarks o comparaciones visuales; forzar RGB565 sin soporte o
+en X11 es error. La falta de `-e` devuelve error con código distinto de cero.
+`--single-instance` sale silenciosamente si ya hay una ventana abierta en la
+sesión.
 
 ## Dependencias
 
 Las dependencias directas son exactamente `libc`, `unicode-width`, `vte`,
-`ab_glyph`, `wayland-client`, `wayland-protocols` y `xkbcommon`.
+`ab_glyph`, `wayland-client`, `wayland-protocols`, `xkbcommon` y `x11rb`.
 
-En tiempo de ejecución el binario Wayland necesita un compositor Wayland
-accesible (o `$XDG_RUNTIME_DIR/wayland-0`), `libxkbcommon` y una fuente
-monoespaciada (por defecto se busca una `.ttf` del sistema). Todo el render es
-CPU-only sobre un único buffer `wl_shm` (sin copia intermedia); no se usan
-`winit`, `wgpu`, `tokio`, `softbuffer`, EGL, Vulkan, OpenGL ni dmabuf.
+En tiempo de ejecución Wayland necesita un compositor accesible (o
+`$XDG_RUNTIME_DIR/wayland-0`) y X11 necesita `DISPLAY`; ambos usan una fuente
+monoespaciada del sistema y `libxkbcommon` (Wayland). Todo el render es
+CPU-only (`wl_shm` o MIT-SHM/PutImage), sin GPU; no se usan `winit`, `wgpu`,
+`tokio`, `softbuffer`, EGL, Vulkan, OpenGL ni dmabuf.
 
 ## Tests
 
@@ -90,10 +100,12 @@ ayuda/versión/error del binario.
 
 ## Estado y fases siguientes
 
-Estado: binario `rterm` Wayland CPU-only optimizado (R4) para desarrollar y
-probar la TUI de Roxi. No está integrado todavía en `roxi --desktop` ni
-sustituye a `foot`. Resultados reales R3 vs R4 (RSS/PSS/USS, CPU, arranque,
-render y bytes por frame) en [`../RESULTS.md`](../RESULTS.md).
+Estado: `packaging/install-desktop.sh` instala `roxi` + `rterm` y configura la
+entrada de escritorio y `Super+D` detectando Wayland/X11; el host queda
+integrado para el lanzador de escritorio (el viejo `roxi --desktop` con `foot`
+se conserva como compatibilidad interna). Resultados reales R3 vs R4
+(RSS/PSS/USS, CPU, arranque, render y bytes por frame) en
+[`../RESULTS.md`](../RESULTS.md).
 
 Fuera de esta capa: backend X11/fbdev/TTY y selección automática de backend,
 IME (`text-input-v3`), portapapeles, selección, scrollback persistente,

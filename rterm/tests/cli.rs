@@ -29,9 +29,9 @@ fn missing_command_and_unsupported_backend_fail() {
     assert!(stderr.contains("missing command"), "stderr: {stderr}");
 
     let unsupported = rterm()
-        .args(["--backend=x11", "-e", "/bin/true"])
+        .args(["--backend=fbdev", "-e", "/bin/true"])
         .output()
-        .expect("run x11");
+        .expect("run fbdev");
     assert!(!unsupported.status.success());
     let stderr = String::from_utf8_lossy(&unsupported.stderr);
     assert!(stderr.contains("unsupported backend"), "stderr: {stderr}");

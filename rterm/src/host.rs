@@ -1,17 +1,25 @@
 //! Host event loop wiring PTY, terminal parser and Wayland backend.
 
-use crate::cli::Options;
-use crate::input::encode_key_with_mods;
+use crate::cli::{Backend as BackendChoice, Options};
+use crate::input::{InputEvent, encode_key_with_mods};
 use crate::mouse::{MouseButton, MouseEvent, MouseEventKind, encode_mouse};
 use crate::pty::Pty;
 use crate::vt::{MouseMode, Terminal};
-use crate::wayland::{Backend, InputEvent};
+use crate::window::WindowBackend;
 use std::io;
 use std::mem::MaybeUninit;
 use std::time::Duration;
 
 pub fn run(options: &Options) -> Result<(), String> {
-    configure_child_env(options.cols, options.rows);
+    let _instance_lock = if options.single_instance {
+        match crate::lock::InstanceLock::acquire()? {
+            Some(lock) => Some(lock),
+            None => return Ok(()),
+        }
+    } else {
+        None
+    };
+    configure_child_env(options);
     let argv: Vec<&str> = options.command.iter().map(String::as_str).collect();
     let mut pty = Pty::spawn(&argv, options.cols, options.rows)
         .map_err(|err| format!("failed to spawn command: {err}"))?;
@@ -24,13 +32,7 @@ pub fn run(options: &Options) -> Result<(), String> {
         }
     };
 
-    let mut backend = match Backend::connect(
-        options.font.as_deref(),
-        options.scale,
-        options.cols as usize,
-        options.rows as usize,
-        options.format,
-    ) {
+    let mut backend = match connect_backend(options) {
         Ok(backend) => backend,
         Err(err) => {
             terminate_child(&mut pty);
@@ -44,7 +46,7 @@ pub fn run(options: &Options) -> Result<(), String> {
     let result = event_loop(
         &mut pty,
         &mut terminal,
-        &mut backend,
+        backend.as_mut(),
         &mut dirty,
         &signals,
         &mut input_events,
@@ -53,10 +55,81 @@ pub fn run(options: &Options) -> Result<(), String> {
     result
 }
 
+fn wayland_available() -> bool {
+    if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+        || std::env::var_os("WAYLAND_SOCKET").is_some()
+    {
+        return true;
+    }
+    if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+        if std::path::Path::new(&runtime_dir)
+            .join("wayland-0")
+            .exists()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn x11_available() -> bool {
+    std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
+}
+
+fn connect_backend(options: &Options) -> Result<Box<dyn WindowBackend>, String> {
+    let wayland = |options: &Options| -> Result<Box<dyn WindowBackend>, String> {
+        crate::wayland::Backend::connect(
+            options.font.as_deref(),
+            options.scale,
+            options.cols as usize,
+            options.rows as usize,
+            options.format,
+        )
+        .map(|backend| Box::new(backend) as Box<dyn WindowBackend>)
+    };
+    let x11 = |options: &Options| -> Result<Box<dyn WindowBackend>, String> {
+        crate::x11::Backend::connect(
+            options.font.as_deref(),
+            options.scale,
+            options.cols as usize,
+            options.rows as usize,
+            options.format,
+        )
+        .map(|backend| Box::new(backend) as Box<dyn WindowBackend>)
+    };
+    match options.backend {
+        BackendChoice::Wayland => wayland(options),
+        BackendChoice::X11 => x11(options),
+        BackendChoice::Auto => {
+            let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
+            let prefer_wayland = match session.as_str() {
+                "wayland" => true,
+                "x11" => false,
+                _ => wayland_available(),
+            };
+            if prefer_wayland {
+                match wayland(options) {
+                    Ok(backend) => Ok(backend),
+                    Err(err) if x11_available() => x11(options).map_err(|x11_err| {
+                        format!("Wayland failed: {err}; X11 fallback failed: {x11_err}")
+                    }),
+                    Err(err) => Err(err),
+                }
+            } else if x11_available() {
+                x11(options)
+            } else if wayland_available() {
+                wayland(options)
+            } else {
+                Err("no display server detected: set WAYLAND_DISPLAY or DISPLAY".to_string())
+            }
+        }
+    }
+}
+
 fn event_loop(
     pty: &mut Pty,
     terminal: &mut Terminal,
-    backend: &mut Backend,
+    backend: &mut dyn WindowBackend,
     dirty: &mut bool,
     signals: &Signals,
     input_events: &mut Vec<InputEvent>,
@@ -142,7 +215,7 @@ fn event_loop(
 }
 
 fn forward_input(
-    backend: &mut Backend,
+    backend: &mut dyn WindowBackend,
     terminal: &Terminal,
     pty: &mut Pty,
     events: &mut Vec<InputEvent>,
@@ -178,13 +251,35 @@ fn forward_input(
     }
 }
 
-fn configure_child_env(cols: u16, rows: u16) {
+fn configure_child_env(options: &Options) {
+    // GNOME keybindings launch commands without WAYLAND_DISPLAY; rterm can
+    // infer the default Wayland socket, and children/apps need the variable.
+    let wants_wayland = match options.backend {
+        BackendChoice::Wayland => true,
+        BackendChoice::X11 => false,
+        BackendChoice::Auto => {
+            let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
+            session != "x11" && std::env::var_os("DISPLAY").is_none_or(|display| display.is_empty())
+        }
+    };
+    if wants_wayland
+        && std::env::var_os("WAYLAND_DISPLAY").is_none_or(|value| value.is_empty())
+        && let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR")
+        && std::path::Path::new(&runtime_dir)
+            .join("wayland-0")
+            .exists()
+    {
+        // SAFETY: called once before the PTY is forked and before any threads exist.
+        unsafe {
+            std::env::set_var("WAYLAND_DISPLAY", "wayland-0");
+        }
+    }
     // SAFETY: called once before the PTY is forked and before any threads exist.
     unsafe {
         std::env::set_var("TERM", "xterm-256color");
         std::env::set_var("COLORTERM", "truecolor");
-        std::env::set_var("COLUMNS", cols.to_string());
-        std::env::set_var("LINES", rows.to_string());
+        std::env::set_var("COLUMNS", options.cols.to_string());
+        std::env::set_var("LINES", options.rows.to_string());
     }
 }
 

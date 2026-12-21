@@ -5,7 +5,9 @@ use std::path::PathBuf;
 /// Window backend selected on the command line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
+    Auto,
     Wayland,
+    X11,
 }
 
 /// Requested `wl_shm` pixel format.
@@ -22,6 +24,7 @@ pub enum FormatChoice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
     pub backend: Backend,
+    pub single_instance: bool,
     pub format: FormatChoice,
     pub cols: u16,
     pub rows: u16,
@@ -49,8 +52,9 @@ USAGE:
     rterm [OPTIONS] -e CMD [ARGS...]
 
 OPTIONS:
-    --backend=wayland     Window backend (or: --backend wayland)
+    --backend=BACKEND     auto|wayland|x11 (default: auto)
     --format=FMT          Pixel format: auto|rgb565|argb8888 (default: auto)
+    --single-instance     Exit silently if another launcher window is open
     --cols N              Grid columns (default: 88)
     --rows N              Grid rows (default: 22)
     --font PATH           Monospace font file
@@ -63,7 +67,8 @@ OPTIONS:
 
 /// Parse arguments without the program name.
 pub fn parse_args(args: &[String]) -> Result<CliAction, String> {
-    let mut backend = Backend::Wayland;
+    let mut backend = Backend::Auto;
+    let mut single_instance = false;
     let mut format = FormatChoice::Auto;
     let mut cols = DEFAULT_COLS;
     let mut rows = DEFAULT_ROWS;
@@ -77,6 +82,7 @@ pub fn parse_args(args: &[String]) -> Result<CliAction, String> {
         match arg {
             "-h" | "--help" => return Ok(CliAction::Help),
             "-V" | "--version" => return Ok(CliAction::Version),
+            "--single-instance" => single_instance = true,
             "-e" => {
                 if i + 1 >= args.len() {
                     return Err("missing command after -e".into());
@@ -158,6 +164,7 @@ pub fn parse_args(args: &[String]) -> Result<CliAction, String> {
 
     Ok(CliAction::Run(Options {
         backend,
+        single_instance,
         format,
         cols,
         rows,
@@ -169,9 +176,11 @@ pub fn parse_args(args: &[String]) -> Result<CliAction, String> {
 
 fn parse_backend(value: &str) -> Result<Backend, String> {
     match value {
+        "auto" => Ok(Backend::Auto),
         "wayland" => Ok(Backend::Wayland),
+        "x11" => Ok(Backend::X11),
         other => Err(format!(
-            "unsupported backend '{other}' (only 'wayland' is supported)"
+            "unsupported backend '{other}' (expected auto, wayland or x11)"
         )),
     }
 }
@@ -248,7 +257,7 @@ mod tests {
         let CliAction::Run(opts) = action else {
             panic!("expected Run");
         };
-        assert_eq!(opts.backend, Backend::Wayland);
+        assert_eq!(opts.backend, Backend::Auto);
         assert_eq!(opts.format, FormatChoice::Auto);
         assert_eq!(opts.cols, 88);
         assert_eq!(opts.rows, 22);
@@ -265,16 +274,18 @@ mod tests {
                 "--rows=24",
                 "--scale",
                 "2",
+                "--single-instance",
                 "-e",
                 "cat",
             ]),
             args(&[
                 "--backend",
-                "wayland",
+                "x11",
                 "--cols=80",
                 "--rows",
                 "24",
                 "--scale=2",
+                "--single-instance",
                 "-e",
                 "cat",
             ]),
@@ -283,9 +294,11 @@ mod tests {
             let CliAction::Run(opts) = action else {
                 panic!("expected Run");
             };
+            assert_eq!(opts.format, FormatChoice::Auto);
             assert_eq!(opts.cols, 80);
             assert_eq!(opts.rows, 24);
             assert_eq!(opts.scale, Some(2));
+            assert!(opts.single_instance);
             assert_eq!(opts.command, vec!["cat"]);
         }
     }
@@ -313,7 +326,7 @@ mod tests {
 
     #[test]
     fn rejects_unsupported_backend_and_missing_command() {
-        let err = parse_args(&args(&["--backend=x11", "-e", "true"])).unwrap_err();
+        let err = parse_args(&args(&["--backend=fbdev", "-e", "true"])).unwrap_err();
         assert!(err.contains("unsupported backend"));
         let err = parse_args(&args(&["--backend", "tty", "-e", "true"])).unwrap_err();
         assert!(err.contains("unsupported backend"));

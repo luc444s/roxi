@@ -7,8 +7,8 @@
 
 use crate::cli::FormatChoice;
 use crate::grid::{Cell, Grid};
+pub use crate::input::InputEvent;
 use crate::render::Renderer;
-pub use crate::wayland_input::InputEvent;
 use crate::wayland_input::{Geometry, InputState};
 use std::env;
 use std::ffi::CString;
@@ -778,6 +778,52 @@ impl Dispatch<wl_shm::WlShm, ()> for State {
 }
 
 delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
+
+impl crate::window::WindowBackend for Backend {
+    fn poll_fd(&self) -> libc::c_int {
+        Backend::poll_fd(self)
+    }
+
+    fn dispatch_pending(&mut self) -> Result<(), String> {
+        Backend::dispatch_pending(self)
+    }
+
+    fn read_events(&mut self) -> Result<(), String> {
+        Backend::read_events(self)
+    }
+
+    fn flush(&self) -> Result<(), String> {
+        Backend::flush(self)
+    }
+
+    fn drain_input_into(&mut self, out: &mut Vec<InputEvent>) {
+        Backend::drain_input_into(self, out)
+    }
+
+    fn is_configured(&self) -> bool {
+        Backend::is_configured(self)
+    }
+
+    fn should_close(&self) -> bool {
+        Backend::should_close(self)
+    }
+
+    fn take_redraw(&mut self) -> bool {
+        Backend::take_redraw(self)
+    }
+
+    fn request_redraw(&mut self) {
+        Backend::request_redraw(self);
+    }
+
+    fn present(&mut self, grid: &Grid, cursor_visible: bool) -> Result<bool, String> {
+        Backend::present(self, grid, cursor_visible)
+    }
+
+    fn format_name(&self) -> &'static str {
+        Backend::format_name(self)
+    }
+}
 
 #[cfg(test)]
 mod tests {

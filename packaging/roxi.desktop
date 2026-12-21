@@ -4,7 +4,7 @@ Version=1.0
 Name=Roxi
 GenericName=Application Launcher
 Comment=Launch anything. Waste nothing.
-Exec=roxi --desktop
+Exec=rterm --backend=auto --single-instance -e roxi -show drun
 Icon=roxi
 Terminal=false
 Categories=Utility;System;

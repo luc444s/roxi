@@ -79,8 +79,9 @@ in [`RESULTS.md`](RESULTS.md).
 - Linux (tested on Debian 13 trixie `aarch64`).
 - Stable Rust with edition 2024 support (`rust-version = "1.85"`).
 - Zero Cargo dependencies: no crates are fetched.
-- Optional desktop mode: `foot` and, for centering, GNOME with
-  `org.gnome.mutter center-new-windows=true`.
+- Optional desktop mode: `install-desktop.sh` installs the `rterm` CPU-only
+  host (Wayland or X11, auto-detected); legacy `roxi --desktop` still accepts
+  `foot` as fallback.
 
 ## Build and install
 
@@ -94,13 +95,19 @@ compiles the release binary and installs the complete desktop integration:
 That one command:
 
 1. Runs `cargo build --release`.
-2. Installs the binary to `/usr/local/bin/roxi` (configurable with `PREFIX`,
-   `BINDIR`, `APPDIR` or `ICONDIR`).
-3. Installs `packaging/roxi.desktop` and the `roxi.svg` icon.
-4. Configures GNOME to center new windows, adds the `Super+D` shortcut and, if
-   Forge is installed, adds the `float` rule for `roxi`, enables
-   `float-always-on-top-enabled` and disables `focus-on-hover-enabled` so Forge
-   does not tile the launcher or return focus to the window behind it.
+2. Uninstalls previous desktop artifacts (`roxi`, `rterm`, `.desktop`, icon)
+   and installs `roxi` + `rterm` release binaries to `/usr/local/bin`
+   (configurable with `PREFIX`, `BINDIR`, `APPDIR` or `ICONDIR`).
+3. Detects Wayland vs X11 (`XDG_SESSION_TYPE`, `WAYLAND_DISPLAY`, `DISPLAY`;
+   override with `ROXI_BACKEND`) and installs `packaging/roxi.desktop` with the
+   matching `rterm --backend=... --single-instance` command plus the
+   `roxi.svg` icon.
+4. On Wayland configures GNOME `center-new-windows=true` and, if Forge is
+   installed, adds the `float` rule for `roxi`, enables
+   `float-always-on-top-enabled` and disables `focus-on-hover-enabled`. On X11
+   `rterm` centers and stacks its own borderless override-redirect window and
+   detects an integer scale from `GDK_SCALE`/`xrdb`/text-scaling-factor.
+   Adds the `Super+D` shortcut preserving other custom keybindings.
 
 The installer creates no service and no resident process. The script is
 idempotent and preserves other custom keybindings. Example with a custom prefix:
@@ -137,15 +144,22 @@ roxi --help
 roxi --version
 ```
 
-### Desktop application (`--desktop`)
+### Desktop application (`--desktop` / `rterm`)
 
-`roxi --desktop` (alias `--app`) is meant to be launched from a global shortcut
-or from the application menu. Roxi starts a single `foot` window with
-`app-id=roxi`, no decorations (`csd.preferred=none`, `csd.size=0`), fixed size
-`88x22` characters, `14x10` padding and the active theme's background; inside
-it runs `roxi -show drun`. The launcher process returns immediately and the
-window disappears when an application is selected or cancelled: no daemon, no
-systemd service, no idle RAM.
+The installer configures the desktop entry and `Super+D` to run
+`rterm --backend=<wayland|x11> --single-instance -e roxi -show drun`: `rterm`
+is the project's minimal CPU-only terminal host with a single `wl_shm`
+Wayland buffer or X11 MIT-SHM/PutImage, damage by rows, RGB565/ARGB8888 for
+Wayland and ARGB8888 for X11, and no external terminal emulator. See
+[`rterm/README.md`](rterm/README.md) and [`RESULTS.md`](RESULTS.md).
+
+The legacy `roxi --desktop` (alias `--app`) command is still available: it
+starts a single `foot` window with `app-id=roxi`, no decorations
+(`csd.preferred=none`, `csd.size=0`), fixed size `88x22` characters, `14x10`
+padding and the active theme's background; inside it runs `roxi -show drun`.
+The launcher process returns immediately and the window disappears when an
+application is selected or cancelled: no daemon, no systemd service, no idle
+RAM.
 
 - `ROXI_DESKTOP_TERMINAL=/path/to/foot` overrides the host terminal.
 - If `WAYLAND_DISPLAY` is missing (for example when started by a GNOME

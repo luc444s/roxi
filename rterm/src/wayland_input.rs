@@ -1,26 +1,11 @@
 //! Input decoding for the Wayland backend (keyboard via xkbcommon and pointer).
 
-use crate::input::{Key, Modifiers};
+use crate::input::{InputEvent, Key, Modifiers};
 use crate::mouse::{MouseButton, MouseEventKind};
 use crate::wayland::State;
 use wayland_client::protocol::{wl_keyboard, wl_pointer};
 use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
 use xkbcommon::xkb::{self, keysyms as ks};
-
-/// Input event produced by the Wayland backend, awaiting terminal encoding.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InputEvent {
-    Key {
-        key: Key,
-        mods: Modifiers,
-    },
-    Mouse {
-        kind: MouseEventKind,
-        button: MouseButton,
-        x: u16,
-        y: u16,
-    },
-}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Geometry {

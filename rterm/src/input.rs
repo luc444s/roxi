@@ -1,4 +1,6 @@
-//! Keyboard input encoding to VT escape sequences.
+//! Keyboard input encoding to VT escape sequences and normalized input events.
+
+use crate::mouse::{MouseButton, MouseEventKind};
 
 /// A logical key independent of keyboard layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -259,4 +261,19 @@ mod tests {
             b"\x1b[15;2~"
         );
     }
+}
+
+/// Input event produced by a window backend, awaiting terminal encoding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputEvent {
+    Key {
+        key: Key,
+        mods: Modifiers,
+    },
+    Mouse {
+        kind: MouseEventKind,
+        button: MouseButton,
+        x: u16,
+        y: u16,
+    },
 }

@@ -474,7 +474,7 @@ fn draw(
         line.push(" ROXI", theme.title);
         line.push(" / ", theme.muted);
         line.push(view_name, theme.subtitle);
-        line.finish_right(&count, theme.muted, theme.background, 2);
+        line.finish_right_padded(&count, theme.muted, theme.background, 2, 1);
     }
 
     if let Some(y) = layout.top_divider {
@@ -530,7 +530,7 @@ fn draw(
             indices.clear();
         }
         push_highlighted(&mut line, text, indices, base, highlight);
-        line.finish_right(detail, detail_style, base, 2);
+        line.finish_right_padded(detail, detail_style, base, 1, 1);
     }
 
     if let Some(y) = layout.bottom_divider {
