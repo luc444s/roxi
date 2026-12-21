@@ -4,15 +4,17 @@
 
 **A lightweight Rofi-like launcher written in Rust.**
 
-Roxi is a lightweight, rofi-like launcher using **~5 MB of RAM** — fast,
-minimal, terminal-native and designed for Linux. Inspired by Rofi, it provides
-a keyboard-driven experience without a daemon, a systemd service, a GPU or a
-heavy GUI framework.
+Roxi is a lightweight, rofi-like launcher using **~5 MB of RAM** — specifically
+**5.96 MiB RSS / 3.23 MiB PSS** end-to-end for the desktop launcher
+(`rterm` + Roxi, Wayland RGB565), or **1.92 MiB RSS** for the core with 10,000
+entries. Fast, minimal, terminal-native and designed for Linux, with no daemon,
+no systemd service, no GPU and no heavy GUI framework.
 
 ## Why Roxi?
 
-- **Lightweight** — ~5 MB RAM end-to-end for the desktop launcher; ~2 MB for
-  the core with 10,000 entries, and 0.00% idle CPU.
+- **Lightweight** — **5.96 MiB RSS / 3.23 MiB PSS** end-to-end for the desktop
+  launcher; **1.92 MiB RSS** for the core with 10,000 entries, and **0.00%**
+  idle CPU.
 - **Fast** — sub-millisecond fuzzy search over 10,000 entries (0.28–0.62 ms
   measured on the development machine).
 - **Compact** — core release binary under 500 KiB (496.8 KiB); `rterm` release
@@ -138,7 +140,11 @@ curl -fsSL https://raw.githubusercontent.com/luc444s/roxi/master/packaging/insta
 
 The script detects Wayland/X11, builds `roxi` + `rterm`, installs the `.desktop`
 entry, icon and `Super+D` shortcut. Run it from your desktop session; use
-`ROXI_BACKEND=wayland` or `ROXI_BACKEND=x11` to force the backend. Repository:
+`ROXI_BACKEND=wayland` or `ROXI_BACKEND=x11` to force the backend. Global
+GNOME/Forge preferences are **opt-in**: pass `--configure-desktop` (or set
+`ROXI_CONFIGURE_DESKTOP=1`) to let the installer change
+`center-new-windows`, Forge's `float` rule / always-on-top and
+`focus-on-hover-enabled`. Repository:
 [github.com/luc444s/roxi](https://github.com/luc444s/roxi).
 
 ## Build and install
@@ -161,12 +167,15 @@ That one command:
    override with `ROXI_BACKEND`) and installs `packaging/roxi.desktop` with the
    matching `rterm --backend=... --single-instance` command plus the
    `roxi.svg` icon.
-4. On Wayland configures GNOME `center-new-windows=true` and, if Forge is
-   installed, adds the `float` rule for `roxi`, enables
-   `float-always-on-top-enabled` and disables `focus-on-hover-enabled`. On X11
-   `rterm` centers and stacks its own borderless override-redirect window and
-   detects an integer scale from `GDK_SCALE`/`xrdb`/text-scaling-factor.
-   Adds the `Super+D` shortcut preserving other custom keybindings.
+4. Adds the `Super+D` shortcut preserving other custom keybindings. Optional
+   opt-in global preferences (`--configure-desktop` or
+   `ROXI_CONFIGURE_DESKTOP=1`): on Wayland sets GNOME
+   `center-new-windows=true` and, if Forge is installed, adds the `float` rule
+   for `roxi`, enables `float-always-on-top-enabled` and disables
+   `focus-on-hover-enabled`. Without the flag, no global GNOME/Forge
+   preferences are modified. On X11 `rterm` centers and stacks its own
+   borderless override-redirect window and detects an integer scale from
+   `GDK_SCALE`/`xrdb`/text-scaling-factor.
 
 The installer creates no service and no resident process. The script is
 idempotent and preserves other custom keybindings. Example with a custom prefix:
@@ -470,7 +479,8 @@ packaging/
   roxi.desktop         Application menu entry (Exec rewritten by installer)
   roxi.svg             Icon
   install-desktop.sh   Builds + uninstalls old + installs roxi/rterm + detects
-                       Wayland/X11 + configures .desktop, Super+D and Forge
+                       Wayland/X11 + configures .desktop and Super+D;
+                       GNOME/Forge global prefs only with --configure-desktop
 ```
 
 Key decisions:
@@ -504,10 +514,11 @@ python3 benchmarks/measure.py
 
 Real results from this machine (Debian 13 `aarch64`, Rust 1.100.1) are in
 [`RESULTS.md`](RESULTS.md). Current workspace summary: **165 tests passing**
-(123 `roxi` + 42 `rterm`), `roxi` release binary 508,712 bytes (496.8 KiB),
-`rterm` release binary 893,680 bytes, `roxi` RSS 1.92 MiB with 10,000 entries,
-`rterm` + `roxi` desktop host 5.96 MiB RSS / 3.23 MiB PSS / 1.785 MiB USS and
-0.00% idle CPU, and fuzzy search 283–621 µs depending on the query.
+(123 `roxi` + 42 `rterm`); cross-compiled `roxi` passes its full 123-test suite
+on `x86_64` and `i686` under QEMU user-mode. `roxi` release binary 508,712
+bytes (496.8 KiB), `rterm` 893,680 bytes; `roxi` RSS 1.92 MiB with 10,000
+entries; `rterm` + `roxi` desktop host 5.96 MiB RSS / 3.23 MiB PSS / 1.785 MiB
+USS and 0.00% idle CPU; fuzzy search 283–621 µs depending on the query.
 
 ## Phase 1.0 limitations
 
@@ -537,8 +548,10 @@ Real results from this machine (Debian 13 `aarch64`, Rust 1.100.1) are in
   and with X11 under Xvfb (`rterm --backend=x11`, centered window and Escape
   input via xdotool); legacy `roxi --desktop` was verified with a real `foot`
   process. Exact Wayland window pixel position was not captured due to
-  unavailable screenshot permissions, and `x86_64` was not built on this
-  machine.
+  unavailable screenshot permissions. `roxi` was cross-compiled and tested on
+  `x86_64` and `i686` under QEMU user-mode; `rterm` was cross-checked (not
+  linked/run) for those targets because the target `libxkbcommon` was not
+  installed in the cross sysroot. See `RESULTS.md`.
 
 ## License
 

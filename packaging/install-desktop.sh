@@ -29,6 +29,32 @@ if [ ! -f "$ROOT/Cargo.toml" ]; then
     exit "$status"
 fi
 
+usage() {
+    cat <<'USAGE'
+Usage: install-desktop.sh [--backend=auto|wayland|x11] [--configure-desktop]
+  --backend=BACKEND     Force display backend (default: auto-detect session)
+  --configure-desktop   Also change global GNOME/Forge preferences
+                        (center-new-windows, Forge float/already-on-top/focus-on-hover)
+                        or set ROXI_CONFIGURE_DESKTOP=1.
+USAGE
+}
+
+CONFIGURE_DESKTOP=${ROXI_CONFIGURE_DESKTOP:-0}
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --backend=*) ROXI_BACKEND=${1#--backend=} ;;
+        --backend)
+            shift
+            [ $# -gt 0 ] || { echo "missing value for --backend" >&2; exit 2; }
+            ROXI_BACKEND=$1
+            ;;
+        --configure-desktop) CONFIGURE_DESKTOP=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
+    esac
+    shift
+done
+
 PREFIX=${PREFIX:-/usr/local}
 BINDIR=${BINDIR:-$PREFIX/bin}
 APPDIR=${APPDIR:-$PREFIX/share/applications}
@@ -109,17 +135,18 @@ fi
 
 # ---- Session-specific configuration ----------------------------------------
 if command -v gsettings >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-    if [ "$BACKEND" = wayland ] || [ "$BACKEND" = auto ]; then
-        # GNOME centers new Wayland windows; rterm has no absolute positioning.
-        gsettings set org.gnome.mutter center-new-windows true || true
-    fi
+    if [ "$CONFIGURE_DESKTOP" = 1 ]; then
+        if [ "$BACKEND" = wayland ] || [ "$BACKEND" = auto ]; then
+            # GNOME centers new Wayland windows; rterm has no absolute positioning.
+            gsettings set org.gnome.mutter center-new-windows true || true
+        fi
 
-    # If the Forge tiling extension is installed, keep the launcher floating
-    # and on top and stop focus-on-hover from stealing focus back.
-    FORGE_CFG="$HOME/.config/forge/config/windows.json"
-    FORGE_EXT="$HOME/.local/share/gnome-shell/extensions/forge@jmmaranan.com"
-    if [ -f "$FORGE_CFG" ] && command -v python3 >/dev/null 2>&1; then
-        python3 - "$FORGE_CFG" <<'PYFORGE'
+        # If the Forge tiling extension is installed, keep the launcher floating
+        # and on top and stop focus-on-hover from stealing focus back.
+        FORGE_CFG="$HOME/.config/forge/config/windows.json"
+        FORGE_EXT="$HOME/.local/share/gnome-shell/extensions/forge@jmmaranan.com"
+        if [ -f "$FORGE_CFG" ] && command -v python3 >/dev/null 2>&1; then
+            python3 - "$FORGE_CFG" <<'PYFORGE'
 import json, sys
 path = sys.argv[1]
 with open(path, encoding="utf-8") as handle:
@@ -131,15 +158,18 @@ if not any(item.get("wmClass") == "roxi" and item.get("mode") == "float" for ite
         json.dump(data, handle, indent=4)
         handle.write("\n")
 PYFORGE
-        if [ -f "$FORGE_EXT/schemas/gschemas.compiled" ]; then
-            gsettings --schemadir "$FORGE_EXT/schemas" set \
-                org.gnome.shell.extensions.forge float-always-on-top-enabled true || true
-            gsettings --schemadir "$FORGE_EXT/schemas" set \
-                org.gnome.shell.extensions.forge focus-on-hover-enabled false || true
-            gsettings --schemadir "$FORGE_EXT/schemas" set \
-                org.gnome.shell.extensions.forge window-overrides-reload-trigger \
-                "$(date +%s)" || true
+            if [ -f "$FORGE_EXT/schemas/gschemas.compiled" ]; then
+                gsettings --schemadir "$FORGE_EXT/schemas" set \
+                    org.gnome.shell.extensions.forge float-always-on-top-enabled true || true
+                gsettings --schemadir "$FORGE_EXT/schemas" set \
+                    org.gnome.shell.extensions.forge focus-on-hover-enabled false || true
+                gsettings --schemadir "$FORGE_EXT/schemas" set \
+                    org.gnome.shell.extensions.forge window-overrides-reload-trigger \
+                    "$(date +%s)" || true
+            fi
         fi
+    else
+        echo "GNOME/Forge global preferences left unchanged (use --configure-desktop or ROXI_CONFIGURE_DESKTOP=1 to apply)."
     fi
 
     current=$(gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings)

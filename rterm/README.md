@@ -107,7 +107,7 @@ se conserva como compatibilidad interna). Resultados reales R3 vs R4
 (RSS/PSS/USS, CPU, arranque, render y bytes por frame) en
 [`../RESULTS.md`](../RESULTS.md).
 
-Fuera de esta capa: backend X11/fbdev/TTY y selección automática de backend,
-IME (`text-input-v3`), portapapeles, selección, scrollback persistente,
-reflow, ligaduras, sixel, OSC 8, key-repeat, cursor parpadeante y configuración
-de temas.
+Fuera de esta capa: backend fbdev/TTY, modo in-process de Roxi, IME
+(`text-input-v3`), portapapeles, selección, scrollback persistente, reflow,
+ligaduras, sixel, OSC 8, key-repeat, cursor parpadeante y configuración de
+temas. (Wayland, X11 y `--backend=auto` ya están implementados.)

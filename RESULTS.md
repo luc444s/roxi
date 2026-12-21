@@ -170,6 +170,37 @@ precisión de color a 16 bits; ARGB8888 queda disponible con
 `--format=argb8888` para comparación visual o máxima fidelidad de color. La
 geometría, antialias, atributos, Unicode y temas se conservan en ambos.
 
+## Validación cruzada x86_64 e i686 (QEMU user-mode)
+
+Se instalaron los targets de Rust `x86_64-unknown-linux-gnu` e
+`i686-unknown-linux-gnu`, los compiladores cruzados de Debian
+(`x86_64-linux-gnu-gcc` / `i686-linux-gnu-gcc`), `qemu-user` y los registros
+`binfmt_misc` para ejecutar binarios x86_64/i686 sobre el host `aarch64`
+(con `QEMU_LD_PREFIX=/usr/x86_64-linux-gnu` o `/usr/i686-linux-gnu`).
+
+Resultados reales:
+
+| Validación | `x86_64-unknown-linux-gnu` | `i686-unknown-linux-gnu` |
+| --- | ---: | ---: |
+| `cargo test -p roxi` completo (unit + integración) | **123 passed, 0 failed** | **123 passed, 0 failed** |
+| `cargo build --release -p roxi` | PASS | PASS |
+| Tamaño `target/<target>/release/roxi` | 574 456 bytes | 572 472 bytes |
+| `roxi --version` ejecutado bajo QEMU | `roxi 0.1.0` | `roxi 0.1.0` |
+| `cargo check -p rterm --target <target>` | PASS | PASS |
+| Enlazar/ejecutar `rterm` para `<target>` | No validado: falta `libxkbcommon` para la arquitectura objetivo en el sysroot cruzado (`cannot find -lxkbcommon`) | Igual que x86_64 |
+
+Notas honestas:
+
+- La ejecución fue con **emulación QEMU user-mode** sobre `aarch64`, no en
+  hardware x86_64/i686 nativo; sirve para validar compilación, FFI, PTY/TUI y
+  lógica, no para comparar rendimiento.
+- El paquete `roxi` tiene cero dependencias Cargo; el workspace incluye `rterm`,
+  cuyas 8 dependencias directas (`ab_glyph`, `libc`, `unicode-width`, `vte`,
+  `wayland-client`, `wayland-protocols`, `xkbcommon`, `x11rb`) sí aparecen en
+  `Cargo.lock` con sus transitivas.
+- `rterm` solo se comprobó con `cargo check` en ambas arquitecturas; su
+  backend Wayland/X11 no se ejecutó en x86_64/i686 en este entorno.
+
 ## Objetivos frente a lo medido
 
 | Objetivo | Resultado | Estado |
@@ -179,7 +210,7 @@ geometría, antialias, atributos, Unicode y temas se conservan en ambos.
 | Búsqueda sobre 10 000 elementos < 1 ms | 283–621 µs según consulta | Cumple |
 | CPU en reposo ~0 % | 0,00 % medido en 1 s | Cumple |
 | Binario release < 500 KiB | 496,8 KiB con `max-page-size=4096` | Cumple con el ajuste de enlazador documentado |
-| Cero dependencias Cargo | `[dependencies]` vacío; `Cargo.lock` sin paquetes externos | Cumple |
+| Núcleo `roxi` sin dependencias Cargo | `[dependencies]` vacío en el paquete `roxi` | Cumple |
 | Sin shell intermedio | `Command`/`exec` directo en `run` y `drun`; tests con `$HOME`, `$(id)` y `*.rs` literales | Cumple |
 | Restauración RAII del terminal | `Drop` en `RawMode`, `SignalFd` y `Renderer`; verificado en salida normal, cancelación y señales | Cumple |
 
@@ -190,11 +221,16 @@ geometría, antialias, atributos, Unicode y temas se conservan en ambos.
 - Posición visual exacta de la ventana `--desktop` en una captura de pantalla:
   se verificó la invocación real de `foot` con `--app-id=roxi`, CSD desactivada
   y tamaño fijo, con `center-new-windows=true` y la regla `float` de Forge; no
-  se capturó la pantalla para medir píxeles.
+  se capturó la pantalla para medir píxeles. Para `rterm` se verificó la
+  ventana Wayland real y la ventana X11 bajo Xvfb (tamaño/posición/override-
+  redirect), sin captura de píxeles.
+- Benchmarks equivalentes contra Rofi, Dmenu y Fuzzel: pendientes (se dejan
+  para una entrega posterior).
 - Corpus real de `.desktop` de un escritorio completo y rendimiento de
   descubrimiento sobre él.
-- Compilación y ejecución en `x86_64` (el código es portable en lo relativo a
-  FFI de Linux 64 bits, pero no se compiló aquí).
+- Ejecución de `rterm` enlazado/ejecutado en `x86_64`/`i686` (solo `cargo
+  check`; falta `libxkbcommon` objetivo) y ejecución en hardware x86 nativo
+  (la validación x86_64/i686 fue con QEMU user-mode).
 - Kernel `arm64` con páginas de 64 KiB (el ajuste `max-page-size=4096` está
   pensado para el kernel Debian de 4 KiB usado en las pruebas).
 - `hyperfine` y `/usr/bin/time`, ausentes en la máquina; las métricas se
