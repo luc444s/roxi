@@ -302,8 +302,10 @@ with `ab_glyph` and draws directly into the mapped framebuffer:
   when launched from a GNOME keybinding without it, preserves the full
   environment for launched apps, cleans up the PTY child on exit/SIGINT/SIGTERM,
   and `--single-instance` uses a non-blocking `flock` on
-  `$XDG_RUNTIME_DIR/roxi-desktop.lock` shared with the legacy command (exits
-  silently if a launcher window is already open).
+  `$XDG_RUNTIME_DIR/roxi-desktop.lock` shared with the legacy command: if a
+  launcher window is already open (even on another workspace), the new
+  invocation terminates it, waits for the lock, and opens a fresh window on the
+  currently active workspace.
 - **Rendering/input**: `Attrs` 8 bytes, `Cell` 12 bytes, mmap'd system font
   (no heap copy), glyph cache, colors 16/256/24-bit, bold/dim/underline/reverse,
   wide/combining Unicode, SGR `1006` mouse reports; no GPU/EGL/Vulkan/dmabuf.

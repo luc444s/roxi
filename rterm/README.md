@@ -72,8 +72,10 @@ indica o existe `WAYLAND_DISPLAY`/`wayland-0`; si no, X11 con `DISPLAY`) y
 X11 usa ARGB8888). `--format=rgb565` y `--format=argb8888` fuerzan cada formato
 Wayland para benchmarks o comparaciones visuales; forzar RGB565 sin soporte o
 en X11 es error. La falta de `-e` devuelve error con código distinto de cero.
-`--single-instance` sale silenciosamente si ya hay una ventana abierta en la
-sesión.
+`--single-instance` mantiene una sola ventana por sesión: si ya hay una abierta
+(en cualquier escritorio), la cierra (SIGTERM y liberación del lock) y abre una
+nueva ventana en el escritorio actual, de modo que `Super+D` siempre aparece en
+el escritorio donde se pulsa.
 
 ## Dependencias
 

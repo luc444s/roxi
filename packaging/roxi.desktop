@@ -9,5 +9,4 @@ Icon=roxi
 Terminal=false
 Categories=Utility;System;
 Keywords=launcher;run;drun;rofi;search;
-StartupNotify=true
 StartupWMClass=roxi

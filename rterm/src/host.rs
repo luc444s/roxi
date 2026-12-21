@@ -12,10 +12,7 @@ use std::time::Duration;
 
 pub fn run(options: &Options) -> Result<(), String> {
     let _instance_lock = if options.single_instance {
-        match crate::lock::InstanceLock::acquire()? {
-            Some(lock) => Some(lock),
-            None => return Ok(()),
-        }
+        Some(crate::lock::InstanceLock::acquire_or_replace()?)
     } else {
         None
     };

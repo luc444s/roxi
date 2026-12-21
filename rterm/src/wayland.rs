@@ -22,6 +22,7 @@ use wayland_client::protocol::{
     wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
+use wayland_protocols::xdg::activation::v1::client::{xdg_activation_token_v1, xdg_activation_v1};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,6 +142,8 @@ pub(crate) struct State {
     compositor: Option<wl_compositor::WlCompositor>,
     shm: Option<wl_shm::WlShm>,
     wm_base: Option<xdg_wm_base::XdgWmBase>,
+    activation: Option<xdg_activation_v1::XdgActivationV1>,
+    activation_token: Option<String>,
     seat: Option<wl_seat::WlSeat>,
     pointer: Option<wl_pointer::WlPointer>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
@@ -166,6 +169,8 @@ impl State {
             compositor: None,
             shm: None,
             wm_base: None,
+            activation: None,
+            activation_token: None,
             seat: None,
             pointer: None,
             keyboard: None,
@@ -198,6 +203,8 @@ pub struct Backend {
     previous_cursor_visible: bool,
     has_previous: bool,
     dirty_rows: Vec<usize>,
+    pending_activation: Option<(xdg_activation_v1::XdgActivationV1, String)>,
+    activated: bool,
 }
 
 impl Backend {
@@ -267,11 +274,6 @@ impl Backend {
         let xdg_toplevel = xdg_surface.get_toplevel(&qh, ());
         xdg_toplevel.set_title("Roxi".into());
         xdg_toplevel.set_app_id("roxi".into());
-        surface.commit();
-
-        state.surface = Some(surface);
-        state.xdg_surface = Some(xdg_surface);
-        state.xdg_toplevel = Some(xdg_toplevel);
 
         let (cell_w, cell_h) = renderer.logical_cell_size();
         state.input.geometry = Geometry {
@@ -280,10 +282,33 @@ impl Backend {
             cell_w,
             cell_h,
         };
+        xdg_surface.set_window_geometry(0, 0, (cols * cell_w) as i32, (rows * cell_h) as i32);
+
+        let token_proxy = state.activation.as_ref().map(|activation| {
+            let token = activation.get_activation_token(&qh, ());
+            token.set_surface(&surface);
+            token.set_app_id("roxi".to_owned());
+            token.commit();
+            token
+        });
+
+        surface.commit();
+        state.surface = Some(surface);
+        state.xdg_surface = Some(xdg_surface);
+        state.xdg_toplevel = Some(xdg_toplevel);
 
         queue
             .roundtrip(&mut state)
             .map_err(|err| format!("Wayland configure roundtrip failed: {err}"))?;
+
+        let pending_activation = match (
+            state.activation.clone(),
+            state.activation_token.take(),
+            token_proxy,
+        ) {
+            (Some(activation), Some(token), Some(_proxy)) => Some((activation, token)),
+            _ => None,
+        };
 
         Ok(Self {
             _connection: connection,
@@ -298,6 +323,8 @@ impl Backend {
             previous_cursor_visible: false,
             has_previous: false,
             dirty_rows: Vec::with_capacity(rows),
+            pending_activation,
+            activated: false,
         })
     }
 
@@ -525,6 +552,12 @@ impl Backend {
             index += last - first;
         }
         surface.commit();
+        if !self.activated {
+            if let Some((activation, token)) = self.pending_activation.take() {
+                activation.activate(token, &surface);
+                self.activated = true;
+            }
+        }
 
         self.previous_cells.clear();
         self.previous_cells.extend_from_slice(grid.cells());
@@ -625,6 +658,15 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                     let wm_base =
                         registry.bind::<xdg_wm_base::XdgWmBase, _, _>(name, version.min(1), qh, ());
                     state.wm_base = Some(wm_base);
+                }
+                "xdg_activation_v1" => {
+                    let activation = registry.bind::<xdg_activation_v1::XdgActivationV1, _, _>(
+                        name,
+                        version.min(1),
+                        qh,
+                        (),
+                    );
+                    state.activation = Some(activation);
                 }
                 "wl_seat" => {
                     let seat = registry.bind::<wl_seat::WlSeat, _, _>(name, version.min(1), qh, ());
@@ -755,6 +797,22 @@ impl Dispatch<wl_buffer::WlBuffer, usize> for State {
 
 delegate_noop!(State: ignore wl_compositor::WlCompositor);
 delegate_noop!(State: ignore wl_surface::WlSurface);
+delegate_noop!(State: ignore xdg_activation_v1::XdgActivationV1);
+impl Dispatch<xdg_activation_token_v1::XdgActivationTokenV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &xdg_activation_token_v1::XdgActivationTokenV1,
+        event: xdg_activation_token_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_activation_token_v1::Event::Done { token } = event {
+            state.activation_token = Some(token);
+        }
+    }
+}
+
 impl Dispatch<wl_shm::WlShm, ()> for State {
     fn event(
         state: &mut Self,

@@ -54,7 +54,7 @@ USAGE:
 OPTIONS:
     --backend=BACKEND     auto|wayland|x11 (default: auto)
     --format=FMT          Pixel format: auto|rgb565|argb8888 (default: auto)
-    --single-instance     Exit silently if another launcher window is open
+    --single-instance     One window per session; replaces it on current workspace
     --cols N              Grid columns (default: 88)
     --rows N              Grid rows (default: 22)
     --font PATH           Monospace font file
