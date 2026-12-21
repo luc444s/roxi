@@ -1,0 +1,30 @@
+[package]
+name = "roxi"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "A tiny, fast, terminal-only application launcher"
+license = "MIT"
+publish = false
+
+[dependencies]
+
+[lib]
+name = "roxi"
+path = "src/lib.rs"
+
+[[bin]]
+name = "roxi"
+path = "src/main.rs"
+
+[[bench]]
+name = "fuzzy"
+path = "benchmarks/fuzzy.rs"
+harness = false
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "unwind"
