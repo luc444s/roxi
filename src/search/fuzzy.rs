@@ -115,11 +115,113 @@ impl FuzzyMatcher {
         if self.query.is_empty() {
             return Some(0);
         }
-        if self.simple_ascii && candidate.is_ascii() {
-            self.score_ascii(candidate.as_bytes())
+        if self.simple_ascii {
+            if candidate.is_ascii() {
+                self.score_ascii(candidate.as_bytes())
+            } else {
+                self.score_ascii_candidate(candidate)
+            }
         } else {
             self.score_general(candidate)
         }
+    }
+
+    /// Fast path for an ASCII query and a candidate that may contain non-ASCII
+    /// UTF-8 characters.
+    ///
+    /// Only characters that can match the ASCII query participate in the
+    /// dynamic program; other Unicode characters still advance the word
+    /// boundary state with their real Unicode properties. A rare non-ASCII
+    /// character whose lowercase form is a single ASCII character (for
+    /// example U+212A KELVIN SIGN) falls back to the general path only when
+    /// the query actually contains that character.
+    fn score_ascii_candidate(&mut self, candidate: &str) -> Option<i64> {
+        let m = self.query.len();
+        self.best.fill(NEG);
+        self.best[0] = 0;
+
+        let mut query_index = 0usize;
+        let mut prefix = true;
+        let mut previous: Option<char> = None;
+        let mut prev_mask = 0u64;
+        let mut candidate_len = 0usize;
+
+        for (position, ch) in candidate.chars().enumerate() {
+            candidate_len += 1;
+            if ch.is_ascii() {
+                let byte = ch as u8;
+                if prefix && query_index < m {
+                    if (self.query[query_index] as u8).eq_ignore_ascii_case(&byte) {
+                        query_index += 1;
+                    } else {
+                        prefix = false;
+                    }
+                }
+
+                let matched = self.ascii_masks[usize::from(byte.to_ascii_lowercase())];
+                if matched != 0 {
+                    let boundary = if position == 0 {
+                        START_BONUS
+                    } else if let Some(prev) = previous {
+                        let word_start = if prev.is_ascii() {
+                            is_word_start_ascii(prev as u8, byte)
+                        } else {
+                            is_word_start(Some(prev), ch)
+                        };
+                        if word_start { WORD_BONUS } else { 0 }
+                    } else {
+                        0
+                    };
+                    let mut mask = matched;
+                    while mask != 0 {
+                        let bit = 63 - mask.leading_zeros() as usize;
+                        mask &= !(1u64 << bit);
+                        let k = bit + 1;
+
+                        let mut prior = self.best[k - 1];
+                        if bit > 0 && (prev_mask & (1u64 << (bit - 1))) != 0 {
+                            let previous_run = self.run[k - 1];
+                            if previous_run != NEG {
+                                prior = prior.max(previous_run + CONSECUTIVE_BONUS);
+                            }
+                        }
+                        if prior == NEG {
+                            self.run[k] = NEG;
+                        } else {
+                            let new_run = prior + BASE + boundary;
+                            self.run[k] = new_run;
+                            if new_run > self.best[k] {
+                                self.best[k] = new_run;
+                            }
+                        }
+                    }
+                }
+                prev_mask = matched;
+            } else {
+                if let Some(byte) = ascii_lowercase_of_char(ch) {
+                    if self.ascii_masks[usize::from(byte)] != 0 {
+                        return self.score_general(candidate);
+                    }
+                }
+                if prefix && query_index < m {
+                    prefix = false;
+                }
+                prev_mask = 0;
+            }
+            previous = Some(ch);
+        }
+
+        let mut score = self.best[m];
+        if score == NEG {
+            return None;
+        }
+        if query_index == m {
+            score += PREFIX_BONUS;
+            if candidate_len == m {
+                score += EXACT_BONUS;
+            }
+        }
+        Some(score)
     }
 
     /// Fast path for an ASCII query and an ASCII candidate.
@@ -301,6 +403,19 @@ fn chars_equal(a: char, b: char) -> bool {
         a.eq_ignore_ascii_case(&b)
     } else {
         a == b || a.to_lowercase().eq(b.to_lowercase())
+    }
+}
+
+/// Return the lowercase ASCII byte of a non-ASCII character whose lowercase
+/// form is a single ASCII character, such as U+212A KELVIN SIGN -> `k`.
+#[inline]
+fn ascii_lowercase_of_char(ch: char) -> Option<u8> {
+    let mut lower = ch.to_lowercase();
+    let first = lower.next()?;
+    if first.is_ascii() && lower.next().is_none() {
+        Some(first.to_ascii_lowercase() as u8)
+    } else {
+        None
     }
 }
 
@@ -586,6 +701,40 @@ mod tests {
             assert_eq!(first, expected_score, "case {case}: reused matcher");
             assert_eq!(second, expected_score, "case {case}: stale state leaked");
             assert_match_indices(&mut reused, &query, &candidate, first.is_some());
+        }
+    }
+
+    #[test]
+    fn randomized_ascii_queries_with_unicode_candidates_match_general() {
+        let mut rng = Rng(0x1357_9BDF_2468_ACE0);
+        let query_alphabet = b"abABkK01 -_";
+        let candidate_alphabet = [
+            'a', 'A', 'b', 'B', 'k', 'K', '0', '1', ' ', '-', '_', 'á', 'Á', 'ó', 'Ó', 'ñ', 'Ñ',
+            '—', '中', '文', '😀', 'K', 'Å',
+        ];
+        let mut matcher = FuzzyMatcher::new();
+        for case in 0..2_000 {
+            let query: String = (0..rng.below(10))
+                .map(|_| rng.pick(query_alphabet) as char)
+                .collect();
+            let candidate: String = (0..1 + rng.below(32))
+                .map(|_| rng.pick(&candidate_alphabet))
+                .collect();
+            let mut general = FuzzyMatcher::new();
+            general.set_query(&query);
+            matcher.set_query(&query);
+            let expected = if query.is_empty() {
+                Some(0)
+            } else {
+                general.score_general(&candidate)
+            };
+            let actual = matcher.score(&candidate);
+            assert_eq!(
+                actual, expected,
+                "case {case}: query {query:?}, candidate {candidate:?}"
+            );
+            assert_eq!(actual.is_some(), reference_subsequence(&query, &candidate));
+            assert_eq!(matcher.score(&candidate), actual);
         }
     }
 

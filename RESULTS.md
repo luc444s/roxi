@@ -23,18 +23,18 @@ aparezca aquí.
 | --- | --- |
 | `cargo fmt --check` | Correcto |
 | `cargo clippy --all-targets -- -D warnings` | Correcto |
-| `cargo test` (workspace) | **169 tests superados, 0 fallidos** (127 Roxi + 42 rterm) |
+| `cargo test` (workspace) | **170 tests superados, 0 fallidos** (128 Roxi + 42 rterm) |
 | `cargo build --release` | Correcto |
 | `cargo bench --bench fuzzy` | Correcto |
 | `python3 benchmarks/measure.py` | Correcto |
 
 Desglose de `cargo test`:
 
-- 99 tests unitarios de librería (`src/`), incluidos 4 tests aleatorizados
+- 100 tests unitarios de librería (`src/`), incluidos 5 tests aleatorizados
   deterministas de búsqueda: ruta ASCII rápida vs general, consistencia con
-  una referencia de subsecuencia, queries ASCII largas, Unicode/case-folding,
-  índices de resaltado, orden estable de `SearchEngine` y reutilización sin
-  estado obsoleto.
+  una referencia de subsecuencia, queries ASCII sobre candidatos Unicode,
+  queries ASCII largas, Unicode/case-folding, índices de resaltado, orden
+  estable de `SearchEngine` y reutilización sin estado obsoleto.
 - 12 tests de integración de la TUI real en PTY para `dmenu` (`tests/dmenu.rs`).
 - 3 tests de integración para `run` (`tests/run.rs`).
 - 3 tests de integración para `drun` (`tests/drun.rs`).
@@ -158,9 +158,15 @@ Todos seleccionaron `Item 09999 — Aplicación de prueba` en 7/7.
 
 | Herramienta | Mediana | p95 |
 | --- | ---: | ---: |
-| dmenu (X11) | **18,90 ms** | 37,87 ms |
-| Rofi (`rofi -dmenu`, X11) | 33,04 ms | 41,81 ms |
-| Roxi (`roxi -dmenu`, PTY) | 50,35 ms | 62,54 ms |
+| Roxi (`roxi -dmenu`, PTY) | **11,73 ms** | 14,05 ms |
+| dmenu (X11) | 22,53 ms | 30,38 ms |
+| Rofi (`rofi -dmenu`, X11) | 32,44 ms | 65,92 ms |
+
+La lista de este benchmark contiene `—` y `ó` en todos los ítems. La ruta
+rápida de Roxi ahora procesa una query ASCII sobre candidatos UTF-8 sin caer
+al DP Unicode general, salvo caracteres especiales cuyo lowercase es ASCII
+(por ejemplo `K` → `k`), y un test aleatorizado verifica que los scores
+coinciden exactamente con la ruta general.
 
 - Roxi escribe el primer frame completo en un PTY; dmenu y Rofi esperan a que
   `xwininfo -root -tree` vea su ventana X11 mapeada. Son servidores de display

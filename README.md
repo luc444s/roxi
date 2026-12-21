@@ -118,9 +118,9 @@ lines (menu already open, 7 runs; includes per-key search and redraw work):
 
 | Tool | Median | p95 | Correct selection |
 | --- | ---: | ---: | ---: |
-| dmenu (X11) | **18.90 ms** | 37.87 ms | 7/7 |
-| Rofi (`rofi -dmenu`, X11) | 33.04 ms | 41.81 ms | 7/7 |
-| Roxi (`roxi -dmenu`, PTY) | 50.35 ms | 62.54 ms | 7/7 |
+| Roxi (`roxi -dmenu`, PTY) | **11.73 ms** | 14.05 ms | 7/7 |
+| dmenu (X11) | 22.53 ms | 30.38 ms | 7/7 |
+| Rofi (`rofi -dmenu`, X11) | 32.44 ms | 65.92 ms | 7/7 |
 
 ```sh
 cargo build --release
@@ -557,8 +557,8 @@ python3 benchmarks/compare.py
 ```
 
 Real results from this machine (Debian 13 `aarch64`, Rust 1.100.1) are in
-[`RESULTS.md`](RESULTS.md). Current workspace summary: **169 tests passing**
-(127 `roxi` + 42 `rterm`); cross-compiled `roxi` passes its full 123-test suite
+[`RESULTS.md`](RESULTS.md). Current workspace summary: **170 tests passing**
+(128 `roxi` + 42 `rterm`); cross-compiled `roxi` passes its full 123-test suite
 on `x86_64` and `i686` under QEMU user-mode. `roxi` release binary 508,712
 bytes (496.8 KiB), `rterm` 893,680 bytes; `roxi` RSS 1.92 MiB with 10,000
 entries; `rterm` + `roxi` desktop host 5.96 MiB RSS / 3.23 MiB PSS / 1.785 MiB
